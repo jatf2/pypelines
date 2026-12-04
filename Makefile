@@ -25,7 +25,7 @@ shell: ## Open an interactive bash shell inside the dev container
 
 check: ## Run all quality gates (lint, typecheck, SDK tests, SDK build, Jenkins plugin verify)
 	$(RUN) "set -euo pipefail && \
-		(cd sdk && uv sync --frozen && uv run ruff check . && uv run ruff format --check . && uv run mypy src tests && uv run pytest && uv build) && \
+		(cd sdk && uv sync --frozen && uv run ruff check . && uv run ruff format --check . && uv run mypy src tests && uv run pytest && (uv build --offline || uv build)) && \
 		(cd plugin && ./mvnw -B verify)"
 
 lint: ## Run linters and static checks (ruff, mypy, Spotless check)

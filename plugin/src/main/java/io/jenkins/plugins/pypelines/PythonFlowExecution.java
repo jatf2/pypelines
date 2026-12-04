@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.CauseOfInterruption;
@@ -78,7 +77,7 @@ public class PythonFlowExecution extends FlowExecution {
     @Nullable
     private final String agentLabel;
 
-    private final AtomicInteger idGenerator = new AtomicInteger(1);
+    private int nextNodeId = 1;
     private final List<String> headIds = new ArrayList<>();
 
     @Nullable
@@ -158,8 +157,8 @@ public class PythonFlowExecution extends FlowExecution {
         return agentLabel;
     }
 
-    public String allocateNodeId() {
-        return String.valueOf(idGenerator.incrementAndGet());
+    public synchronized String allocateNodeId() {
+        return String.valueOf(++nextNodeId);
     }
 
     private synchronized FlowNodeStorage getStorage() throws IOException {
@@ -407,16 +406,34 @@ public class PythonFlowExecution extends FlowExecution {
     }
 
     @Override
-    public synchronized void onLoad(FlowExecutionOwner owner) throws IOException {
-        this.owner = owner;
-        initTransientState();
-        FlowNodeStorage nodeStorage = getStorage();
-        currentHeads.clear();
-        for (String headId : headIds) {
-            FlowNode node = nodeStorage.getNode(headId);
-            if (node != null) {
-                currentHeads.put(headId, node);
+    public void onLoad(FlowExecutionOwner owner) throws IOException {
+        boolean needsCleanFailure;
+        synchronized (this) {
+            this.owner = owner;
+            initTransientState();
+            FlowNodeStorage nodeStorage = getStorage();
+            currentHeads.clear();
+            for (String headId : headIds) {
+                FlowNode node = nodeStorage.getNode(headId);
+                if (node != null) {
+                    currentHeads.put(headId, node);
+                }
             }
+            needsCleanFailure = !done;
+        }
+        if (needsCleanFailure) {
+            // v1 (Mode 1 — Clean Failure): the live NDJSON RPC pipe to CPython was lost on restart.
+            // Finalize asynchronously so WorkflowRun attaches its GraphListener first.
+            Computer.threadPoolForRemoting.submit(() -> {
+                String msg = "Jenkins controller restarted while Python pipeline was running; "
+                        + "RPC channel was lost (v1 clean-failure mode).";
+                try {
+                    owner.getListener().error("[pypelines] " + msg);
+                } catch (IOException e) {
+                    LOGGER.log(Level.WARNING, "Could not write restart message to build log", e);
+                }
+                finishSafely(Result.FAILURE, new IOException(msg));
+            });
         }
     }
 
