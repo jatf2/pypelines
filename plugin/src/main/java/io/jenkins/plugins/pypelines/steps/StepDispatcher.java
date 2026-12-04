@@ -1,7 +1,11 @@
 package io.jenkins.plugins.pypelines.steps;
 
 import edu.umd.cs.findbugs.annotations.Nullable;
+import hudson.AbortException;
+import hudson.model.BooleanParameterValue;
 import hudson.model.Computer;
+import hudson.model.ParameterValue;
+import hudson.model.StringParameterValue;
 import io.jenkins.plugins.pypelines.PythonFlowExecution;
 import io.jenkins.plugins.pypelines.graph.PythonStepAtomNode;
 import io.jenkins.plugins.pypelines.rpc.ErrorInfo;
@@ -9,6 +13,7 @@ import io.jenkins.plugins.pypelines.rpc.RpcMessage;
 import io.jenkins.plugins.pypelines.rpc.RpcSession;
 import io.jenkins.plugins.pypelines.runtime.AgentContext;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +30,7 @@ import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.steps.Step;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
 import org.jenkinsci.plugins.workflow.steps.StepExecution;
+import org.jenkinsci.plugins.workflow.support.steps.build.RunWrapper;
 
 /**
  * Allowlisted dispatcher that instantiates and runs native Jenkins {@link Step}s asynchronously and
@@ -33,7 +39,7 @@ import org.jenkinsci.plugins.workflow.steps.StepExecution;
 public final class StepDispatcher {
 
     private static final Logger LOGGER = Logger.getLogger(StepDispatcher.class.getName());
-    private static final Set<String> DEFAULT_ALLOWLIST = Set.of("echo", "sh");
+    private static final Set<String> DEFAULT_ALLOWLIST = Set.of("echo", "sh", "build", "waitForBuild");
 
     private final Set<String> allowedSteps;
     private final List<StepExecution> activeExecutions = new CopyOnWriteArrayList<>();
@@ -170,8 +176,32 @@ public final class StepDispatcher {
     @SuppressWarnings("unchecked")
     private static Step instantiateStep(
             StepDescriptor descriptor, Map<String, Object> arguments, AgentContext agentContext) throws Exception {
+        Map<String, Object> normalized = normalizeArguments(descriptor.getFunctionName(), arguments);
         DescribableModel<Step> model = new DescribableModel<>((Class<Step>) descriptor.clazz);
-        return model.instantiate(arguments, agentContext.listener());
+        return model.instantiate(normalized, agentContext.listener());
+    }
+
+    private static Map<String, Object> normalizeArguments(String stepName, Map<String, Object> arguments) {
+        if (!"build".equals(stepName)) {
+            return arguments;
+        }
+        Object rawParams = arguments.get("parameters");
+        if (!(rawParams instanceof Map<?, ?> paramMap)) {
+            return arguments;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(arguments);
+        List<ParameterValue> parameterValues = new ArrayList<>(paramMap.size());
+        for (Map.Entry<?, ?> entry : paramMap.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            Object val = entry.getValue();
+            if (val instanceof Boolean boolVal) {
+                parameterValues.add(new BooleanParameterValue(key, boolVal));
+            } else {
+                parameterValues.add(new StringParameterValue(key, val != null ? val.toString() : ""));
+            }
+        }
+        copy.put("parameters", parameterValues);
+        return copy;
     }
 
     @Nullable
@@ -183,6 +213,18 @@ public final class StepDispatcher {
                 || value instanceof Map
                 || value instanceof List) {
             return value;
+        }
+        if (value instanceof RunWrapper runWrapper) {
+            Map<String, Object> map = new LinkedHashMap<>();
+            try {
+                map.put("number", runWrapper.getNumber());
+                map.put("result", runWrapper.getResult());
+                map.put("url", runWrapper.getAbsoluteUrl());
+                map.put("run_id", runWrapper.getId());
+            } catch (AbortException e) {
+                LOGGER.log(Level.FINE, "Could not read all RunWrapper properties", e);
+            }
+            return map;
         }
         return value.toString();
     }

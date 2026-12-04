@@ -18,6 +18,8 @@ import hudson.model.TopLevelItem;
 import hudson.model.queue.CauseOfBlockage;
 import hudson.model.queue.QueueTaskFuture;
 import hudson.model.queue.SubTask;
+import hudson.scm.SCM;
+import hudson.scm.SCMRevisionState;
 import hudson.security.ACL;
 import hudson.slaves.WorkspaceList;
 import java.io.IOException;
@@ -53,7 +55,15 @@ public final class AgentSession {
     @Nullable
     private final String agentLabel;
 
+    @Nullable
     private final String script;
+
+    @Nullable
+    private final SCM scm;
+
+    @Nullable
+    private final String scriptPath;
+
     private final Authentication authentication;
 
     @Nullable
@@ -63,12 +73,16 @@ public final class AgentSession {
             Run<?, ?> run,
             TaskListener listener,
             @Nullable String agentLabel,
-            String script,
+            @Nullable String script,
+            @Nullable SCM scm,
+            @Nullable String scriptPath,
             Authentication authentication) {
         this.run = run;
         this.listener = listener;
         this.agentLabel = agentLabel;
         this.script = script;
+        this.scm = scm;
+        this.scriptPath = scriptPath;
         this.authentication = authentication;
     }
 
@@ -119,7 +133,19 @@ public final class AgentSession {
                         try {
                             sdkDir.mkdirs();
                             stageBundledSdk(sdkDir);
-                            scriptFile.write(script, "UTF-8");
+                            if (script != null) {
+                                scriptFile.write(script, "UTF-8");
+                            } else if (scm != null && scriptPath != null) {
+                                scm.checkout(run, launcher, workspace, listener, null, SCMRevisionState.NONE);
+                                FilePath checkedOutScript = workspace.child(scriptPath);
+                                if (!checkedOutScript.exists()) {
+                                    throw new IOException(
+                                            "Pipeline script '" + scriptPath + "' not found after SCM checkout");
+                                }
+                                scriptFile = checkedOutScript;
+                            } else {
+                                throw new IOException("Neither inline script nor SCM was configured");
+                            }
 
                             AgentContext context =
                                     new AgentContext(run, listener, node, computer, workspace, launcher, env);

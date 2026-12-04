@@ -12,9 +12,11 @@ import hudson.model.Queue;
 import hudson.model.Result;
 import hudson.model.Run;
 import hudson.model.TaskListener;
+import hudson.scm.SCM;
 import hudson.security.ACL;
 import io.jenkins.plugins.pypelines.graph.PythonBlockEndNode;
 import io.jenkins.plugins.pypelines.graph.PythonBlockStartNode;
+import io.jenkins.plugins.pypelines.graph.PythonBranchLabelAction;
 import io.jenkins.plugins.pypelines.rpc.ErrorInfo;
 import io.jenkins.plugins.pypelines.rpc.RpcMessage;
 import io.jenkins.plugins.pypelines.rpc.RpcSession;
@@ -61,9 +63,17 @@ public class PythonFlowExecution extends FlowExecution {
 
     private static final Logger LOGGER = Logger.getLogger(PythonFlowExecution.class.getName());
     private static final long CANCEL_GRACE_MILLIS = 5_000L;
-    private static final List<String> CAPABILITIES = List.of("stage", "echo", "sh");
+    private static final List<String> CAPABILITIES =
+            List.of("stage", "echo", "sh", "build", "waitForBuild", "parallel");
 
+    @Nullable
     private final String script;
+
+    @Nullable
+    private final SCM scm;
+
+    @Nullable
+    private final String scriptPath;
 
     @Nullable
     private final String agentLabel;
@@ -82,6 +92,7 @@ public class PythonFlowExecution extends FlowExecution {
     private transient Map<String, FlowNode> currentHeads;
     private transient Map<String, FlowNode> branchHeads;
     private transient Map<String, PythonBlockStartNode> activeBlocks;
+    private transient Map<String, List<FlowNode>> parallelBranchEnds;
     private transient Authentication authentication;
 
     @Nullable
@@ -99,6 +110,18 @@ public class PythonFlowExecution extends FlowExecution {
     public PythonFlowExecution(FlowExecutionOwner owner, String script, @Nullable String agentLabel) {
         this.owner = owner;
         this.script = script;
+        this.scm = null;
+        this.scriptPath = null;
+        this.agentLabel = agentLabel;
+        this.authentication = Jenkins.getAuthentication2();
+        initTransientState();
+    }
+
+    public PythonFlowExecution(FlowExecutionOwner owner, SCM scm, String scriptPath, @Nullable String agentLabel) {
+        this.owner = owner;
+        this.script = null;
+        this.scm = scm;
+        this.scriptPath = scriptPath;
         this.agentLabel = agentLabel;
         this.authentication = Jenkins.getAuthentication2();
         initTransientState();
@@ -117,11 +140,15 @@ public class PythonFlowExecution extends FlowExecution {
         if (this.activeBlocks == null) {
             this.activeBlocks = new HashMap<>();
         }
+        if (this.parallelBranchEnds == null) {
+            this.parallelBranchEnds = new HashMap<>();
+        }
         if (this.authentication == null) {
             this.authentication = ACL.SYSTEM2;
         }
     }
 
+    @Nullable
     public String getScript() {
         return script;
     }
@@ -169,7 +196,8 @@ public class PythonFlowExecution extends FlowExecution {
                 throw new IOException("FlowExecutionOwner executable is not a Run: " + executable);
             }
 
-            AgentSession agentSession = new AgentSession(run, listener, agentLabel, script, getAuthentication2());
+            AgentSession agentSession =
+                    new AgentSession(run, listener, agentLabel, script, scm, scriptPath, getAuthentication2());
             this.activeAgentSession = agentSession;
 
             agentSession.execute((agentContext, sdkDir, stagedScript) -> {
@@ -250,6 +278,74 @@ public class PythonFlowExecution extends FlowExecution {
         } else if (message instanceof RpcMessage.StepInvoke stepInvoke) {
             FlowNode parent = resolveParentNode(stepInvoke.parentNodeId(), stepInvoke.branchId());
             dispatcher.invoke(stepInvoke, this, agentContext, parent, session);
+        } else if (message instanceof RpcMessage.ParallelStart parallelStart) {
+            FlowNode parent = resolveParentNode(parallelStart.parentNodeId(), parallelStart.branchId());
+            PythonBlockStartNode pNode = new PythonBlockStartNode(this, allocateNodeId(), "Parallel", null, parent);
+            pNode.addAction(new TimingAction());
+            synchronized (this) {
+                activeBlocks.put(pNode.getId(), pNode);
+                parallelBranchEnds.put(pNode.getId(), new ArrayList<>());
+            }
+            recordAndNotifyHead(pNode, parent.getId(), parallelStart.branchId());
+            session.send(new RpcMessage.ParallelStarted(parallelStart.id(), pNode.getId()));
+        } else if (message instanceof RpcMessage.BranchStart branchStart) {
+            FlowNode parent = resolveParentNode(branchStart.parentNodeId(), branchStart.branchId());
+            PythonBlockStartNode bNode =
+                    new PythonBlockStartNode(this, allocateNodeId(), "Branch: " + branchStart.name(), null, parent);
+            bNode.addAction(new PythonBranchLabelAction(branchStart.name()));
+            bNode.addAction(new TimingAction());
+            synchronized (this) {
+                activeBlocks.put(bNode.getId(), bNode);
+            }
+            recordAndNotifyHead(bNode, parent.getId(), branchStart.branchId());
+            session.send(new RpcMessage.BranchStarted(branchStart.id(), bNode.getId()));
+        } else if (message instanceof RpcMessage.BranchEnd branchEnd) {
+            PythonBlockStartNode startNode;
+            FlowNode latestParent;
+            synchronized (this) {
+                startNode = activeBlocks.remove(branchEnd.nodeId());
+                latestParent = branchHeads.remove(branchEnd.branchId());
+            }
+            if (startNode == null) {
+                throw new IOException("Unknown branch_end node_id: " + branchEnd.nodeId());
+            }
+            FlowNode parent = latestParent != null ? latestParent : startNode;
+            PythonBlockEndNode endNode = new PythonBlockEndNode(this, allocateNodeId(), startNode, "Branch", parent);
+            endNode.addAction(new TimingAction());
+            if (branchEnd.error() != null) {
+                endNode.addAction(new ErrorAction(toException(branchEnd.error())));
+            }
+            recordAndNotifyHead(endNode, parent.getId(), branchEnd.branchId());
+            List<FlowNode> startParents = startNode.getParents();
+            if (!startParents.isEmpty()) {
+                String parallelNodeId = startParents.get(0).getId();
+                synchronized (this) {
+                    List<FlowNode> branchEnds = parallelBranchEnds.get(parallelNodeId);
+                    if (branchEnds != null) {
+                        branchEnds.add(endNode);
+                    }
+                }
+            }
+            session.send(new RpcMessage.BranchEnded(branchEnd.id(), endNode.getId()));
+        } else if (message instanceof RpcMessage.ParallelEnd parallelEnd) {
+            PythonBlockStartNode startNode;
+            List<FlowNode> branchEnds;
+            synchronized (this) {
+                startNode = activeBlocks.remove(parallelEnd.nodeId());
+                branchEnds = parallelBranchEnds.remove(parallelEnd.nodeId());
+            }
+            if (startNode == null) {
+                throw new IOException("Unknown parallel_end node_id: " + parallelEnd.nodeId());
+            }
+            List<FlowNode> parents = (branchEnds != null && !branchEnds.isEmpty()) ? branchEnds : List.of(startNode);
+            PythonBlockEndNode endNode = new PythonBlockEndNode(this, allocateNodeId(), startNode, "Parallel", parents);
+            endNode.addAction(new TimingAction());
+            if (parallelEnd.error() != null) {
+                endNode.addAction(new ErrorAction(toException(parallelEnd.error())));
+            }
+            List<String> replacedIds = parents.stream().map(FlowNode::getId).toList();
+            recordAndNotifyMultiParentHead(endNode, replacedIds, parallelEnd.branchId());
+            session.send(new RpcMessage.ParallelEnded(parallelEnd.id(), endNode.getId()));
         } else if (message instanceof RpcMessage.ExecutionComplete complete) {
             executionCompleteReceived = true;
             ErrorInfo error = complete.error();
@@ -438,6 +534,26 @@ public class PythonFlowExecution extends FlowExecution {
     public void recordAndNotifyHead(FlowNode node, @Nullable String replacedHeadId, String branchId)
             throws IOException {
         recordNewHead(node, replacedHeadId, branchId);
+        fireGraphListeners(node);
+    }
+
+    /** Persist a join node (e.g. ParallelEnd) replacing multiple branch heads simultaneously. */
+    protected void recordAndNotifyMultiParentHead(FlowNode node, List<String> replacedHeadIds, String branchId)
+            throws IOException {
+        synchronized (this) {
+            initTransientState();
+            FlowNodeStorage nodeStorage = getStorage();
+            nodeStorage.storeNode(node);
+            for (String oldId : replacedHeadIds) {
+                currentHeads.remove(oldId);
+                headIds.remove(oldId);
+            }
+            currentHeads.put(node.getId(), node);
+            if (!headIds.contains(node.getId())) {
+                headIds.add(node.getId());
+            }
+            branchHeads.put(branchId, node);
+        }
         fireGraphListeners(node);
     }
 
