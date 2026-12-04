@@ -1,5 +1,5 @@
 {
-  "name": "jenkins-python-pipeline",
+  "name": "pypelines",
   "dockerComposeFile": "../dev/docker-compose.dev.yml",
   "service": "dev",
   "workspaceFolder": "/workspace",

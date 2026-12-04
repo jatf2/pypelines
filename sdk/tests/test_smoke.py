@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from jenkins_pipeline import __version__
+from pypelines import __version__
 
 
 def test_version_is_defined() -> None:

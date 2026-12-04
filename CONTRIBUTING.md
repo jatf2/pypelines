@@ -1,4 +1,4 @@
-# Contributing to `jenkins-python-pipeline`
+# Contributing to `pypelines`
 
 Thank you for your interest in contributing! All code, documentation, issues, and pull requests are in **English**.
 

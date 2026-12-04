@@ -1,4 +1,4 @@
-package io.jenkins.plugins.pythonpipeline;
+package io.jenkins.plugins.pypelines;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -12,6 +12,6 @@ class PluginSmokeTest {
     @Test
     void jenkinsStartsWithPluginLoaded(JenkinsRule jenkinsRule) {
         assertNotNull(jenkinsRule.jenkins);
-        assertNotNull(jenkinsRule.jenkins.getPluginManager().getPlugin("python-pipeline"));
+        assertNotNull(jenkinsRule.jenkins.getPluginManager().getPlugin("pypelines"));
     }
 }

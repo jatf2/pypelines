@@ -1,12 +1,12 @@
-# jenkins-python-pipeline
+# pypelines
 
-A Jenkins Pipeline engine that executes real **Python 3** (`Jenkinsfile.py`) in an isolated CPython worker on Linux/POSIX agents, delegating pipeline graph orchestration and native step execution (`stage`, `echo`, `sh`, `build`, `parallel`) to Jenkins via `FlowExecution` and the Step API.
+Write real Python 3 pipelines (`Jenkinsfile.py`) for Jenkins instead of Groovy. Runs isolated CPython workers on Linux/POSIX agents while delegating stage graphs, native steps (`sh`, `echo`, `build`, `parallel`), logs, and cancellation to Jenkins via a versioned NDJSON RPC protocol.
 
 ## Architecture
 
 - **`protocol/`**: Versioned NDJSON RPC protocol specification (`v1`), JSON Schema, and cross-language contract fixtures.
-- **`sdk/`**: Zero-dependency Python 3.11+ SDK (`jenkins-pipeline`) managed with [`uv`](https://docs.astral.sh/uv/).
-- **`plugin/`**: Jenkins plugin (`io.jenkins.plugins.pythonpipeline`) built with Maven Wrapper (`./mvnw`) and tested with `JenkinsRule`.
+- **`sdk/`**: Zero-dependency Python 3.11+ SDK (`pypelines`) managed with [`uv`](https://docs.astral.sh/uv/).
+- **`plugin/`**: Jenkins plugin (`io.jenkins.plugins.pypelines`) built with Maven Wrapper (`./mvnw`) and tested with `JenkinsRule`.
 - **`dev/`**: Hermetic Docker development toolchain and local Jenkins stack.
 
 ## Quick Start (Docker Only)

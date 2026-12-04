@@ -3,13 +3,13 @@ requires = ["hatchling>=1.26.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "jenkins-pipeline"
+name = "pypelines"
 version = "0.1.0"
 description = "Zero-dependency Python 3 SDK for executing real Python pipelines in Jenkins"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-authors = [{ name = "jenkins-python-pipeline contributors" }]
+authors = [{ name = "pypelines contributors" }]
 keywords = ["jenkins", "pipeline", "ci", "cd", "asyncio"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
@@ -36,7 +36,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/jenkins_pipeline"]
+packages = ["src/pypelines"]
 
 [tool.ruff]
 target-version = "py311"
@@ -56,4 +56,4 @@ warn_unused_configs = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-addopts = "--strict-markers --cov=jenkins_pipeline --cov-report=term-missing"
+addopts = "--strict-markers --cov=pypelines --cov-report=term-missing"

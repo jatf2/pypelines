@@ -1,6 +1,6 @@
 # Contributor Covenant Code of Conduct
 
-We are committed to providing a welcoming, respectful, and harassment-free experience for everyone participating in `jenkins-python-pipeline`, regardless of background or experience level.
+We are committed to providing a welcoming, respectful, and harassment-free experience for everyone participating in `pypelines`, regardless of background or experience level.
 
 ## Expected Behavior
 

@@ -10,7 +10,7 @@
 ## v1.2 — CI/CD Hosting & Release Automation
 - Activate automated CI workflows on chosen runners across Python 3.11–3.13 and Java 17/21.
 - Automated Docker E2E smoke tests (`docker compose` + Pipeline Graph View).
-- Automated release pipelines publishing `jenkins-pipeline` to PyPI and `.hpi` artifacts to GitHub Releases.
+- Automated release pipelines publishing `pypelines` to PyPI and `.hpi` artifacts to GitHub Releases.
 
 ## v2.0 — Multi-Agent Orchestration & Restart Reconnection
 - **Multi-Agent Execution (`async with node("label"):`):** Decouple the Python orchestrator from build agents by dynamically dispatching Jenkins' native `ExecutorStep` per `node()` block.

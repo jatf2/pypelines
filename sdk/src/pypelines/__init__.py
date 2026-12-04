@@ -1,4 +1,4 @@
-"""Jenkins Python Pipeline SDK."""
+"""Pypelines: Python 3 SDK for Jenkins pipelines."""
 
 from __future__ import annotations
 
