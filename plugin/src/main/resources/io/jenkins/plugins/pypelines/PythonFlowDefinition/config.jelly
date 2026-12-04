@@ -1,0 +1,9 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Agent label" field="agentLabel">
+    <f:textbox />
+  </f:entry>
+  <f:entry title="Python script (Jenkinsfile.py)" field="script">
+    <f:textarea />
+  </f:entry>
+</j:jelly>
