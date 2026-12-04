@@ -1,0 +1,26 @@
+services:
+  dev:
+    build:
+      context: ..
+      dockerfile: dev/Dockerfile.dev
+      network: ${DOCKER_BUILD_NETWORK:-host}
+    image: jenkins-python-pipeline-dev:latest
+    network_mode: ${DOCKER_NETWORK_MODE:-host}
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /workspace
+    volumes:
+      - ..:/workspace
+      - m2-cache:/home/dev/.m2
+      - uv-cache:/cache/uv
+      - sdk-venv:/cache/sdk-venv
+    environment:
+      HOME: /home/dev
+      UV_CACHE_DIR: /cache/uv
+      UV_PROJECT_ENVIRONMENT: /cache/sdk-venv
+      UV_LINK_MODE: copy
+      MAVEN_OPTS: "-Xmx1536m -Duser.home=/home/dev"
+
+volumes:
+  m2-cache:
+  uv-cache:
+  sdk-venv:

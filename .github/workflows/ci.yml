@@ -1,0 +1,42 @@
+# CI Workflow Template (deferred to v1.2 once runner hosting is chosen)
+# Trigger manually via workflow_dispatch until enabled on push/pull_request.
+name: CI
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+      - name: Lint, typecheck, test, and build SDK
+        working-directory: sdk
+        run: |
+          uv sync --frozen --python ${{ matrix.python-version }}
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run mypy src tests
+          uv run pytest
+          uv build
+
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Verify Jenkins plugin
+        working-directory: plugin
+        run: ./mvnw -B verify
