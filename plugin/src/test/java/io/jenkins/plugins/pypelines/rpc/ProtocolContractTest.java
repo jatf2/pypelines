@@ -74,4 +74,20 @@ class ProtocolContractTest {
         byte[] full = codec.encode(msg);
         assertThrows(ProtocolException.class, () -> smallCodec.decode(full));
     }
+
+    @Test
+    void stepInvokeAllowsNullArgumentValues() throws Exception {
+        String raw = """
+                {"version":1,"id":"44444444-4444-4444-8444-444444444444","type":"step_invoke","step":"build","arguments":{"job":"downstream","parameters":{"OPTIONAL":null},"note":null},"parent_node_id":"3","branch_id":"main"}
+                """;
+        RpcMessage decoded = codec.decode(raw);
+        byte[] encoded = codec.encode(decoded);
+        assertEquals(MAPPER.readTree(raw), MAPPER.readTree(new String(encoded, StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void rejectsMalformedUtf8Bytes() {
+        byte[] invalidUtf8 = new byte[] {(byte) 0xFF, (byte) 0xFE, (byte) 0xFD, '\n'};
+        assertThrows(ProtocolException.class, () -> codec.decode(invalidUtf8));
+    }
 }

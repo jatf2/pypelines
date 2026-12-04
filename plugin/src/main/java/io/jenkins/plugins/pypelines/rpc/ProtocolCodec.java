@@ -7,6 +7,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.umd.cs.findbugs.annotations.Nullable;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -59,7 +62,18 @@ public final class ProtocolCodec {
             throw new ProtocolException(
                     "Incoming frame size (" + rawFrame.length + " bytes) exceeds limit (" + maxFrameBytes + " bytes)");
         }
-        String text = new String(rawFrame, StandardCharsets.UTF_8).trim();
+        String text;
+        try {
+            text = StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(rawFrame))
+                    .toString()
+                    .trim();
+        } catch (CharacterCodingException e) {
+            throw new ProtocolException("Invalid UTF-8 in protocol frame: " + e.getMessage(), e);
+        }
         if (text.isEmpty()) {
             throw new ProtocolException("Empty protocol frame");
         }

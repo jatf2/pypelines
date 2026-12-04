@@ -5,6 +5,7 @@ import hudson.EnvVars;
 import hudson.FilePath;
 import hudson.Proc;
 import io.jenkins.plugins.pypelines.runtime.AgentContext;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -95,7 +96,7 @@ public final class RpcSession implements AutoCloseable {
         this.process = proc;
 
         try {
-            readLoop(pythonToJavaIn, handler);
+            readLoop(new BufferedInputStream(pythonToJavaIn, 8192), handler);
         } finally {
             closeStreamsQuietly();
         }

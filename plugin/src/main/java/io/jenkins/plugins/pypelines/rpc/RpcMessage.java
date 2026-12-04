@@ -1,8 +1,11 @@
 package io.jenkins.plugins.pypelines.rpc;
 
 import edu.umd.cs.findbugs.annotations.Nullable;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** Sealed hierarchy of all v1 RPC messages exchanged between Jenkins and CPython. */
 public sealed interface RpcMessage {
@@ -48,7 +51,8 @@ public sealed interface RpcMessage {
     record StepInvoke(String id, String step, Map<String, Object> arguments, String parentNodeId, String branchId)
             implements RpcMessage {
         public StepInvoke {
-            arguments = Map.copyOf(arguments);
+            Objects.requireNonNull(arguments, "arguments");
+            arguments = Collections.unmodifiableMap(new LinkedHashMap<>(arguments));
         }
 
         @Override
