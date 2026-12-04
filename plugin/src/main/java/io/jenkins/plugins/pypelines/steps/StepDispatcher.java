@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jenkinsci.plugins.structs.describable.DescribableModel;
@@ -58,6 +59,7 @@ public final class StepDispatcher {
 
     public void stopAll(Throwable cause) {
         for (StepExecution exec : List.copyOf(activeExecutions)) {
+            activeExecutions.remove(exec);
             try {
                 exec.stop(cause);
             } catch (Exception e) {
@@ -116,14 +118,15 @@ public final class StepDispatcher {
         }
 
         AtomicBoolean completed = new AtomicBoolean(false);
-        StepExecution[] executionHolder = new StepExecution[1];
+        AtomicReference<StepExecution> executionRef = new AtomicReference<>();
         PythonStepContext stepContext =
                 new PythonStepContext(execution, agentContext, atomNode, (returnValue, failure) -> {
                     if (!completed.compareAndSet(false, true)) {
                         return;
                     }
-                    if (executionHolder[0] != null) {
-                        activeExecutions.remove(executionHolder[0]);
+                    StepExecution active = executionRef.get();
+                    if (active != null) {
+                        activeExecutions.remove(active);
                     }
                     Computer.threadPoolForRemoting.submit(() -> {
                         if (failure == null) {
@@ -151,10 +154,10 @@ public final class StepDispatcher {
         Computer.threadPoolForRemoting.submit(() -> {
             try {
                 StepExecution stepExec = step.start(stepContext);
-                executionHolder[0] = stepExec;
+                executionRef.set(stepExec);
                 activeExecutions.add(stepExec);
                 boolean syncComplete = stepExec.start();
-                if (syncComplete) {
+                if (syncComplete || completed.get()) {
                     activeExecutions.remove(stepExec);
                 }
             } catch (Throwable t) {

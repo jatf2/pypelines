@@ -107,14 +107,14 @@ class ParallelAndBuildJobTest {
 
         String script = """
                 import asyncio
-                from pypelines import parallel, pipeline
+                from pypelines import parallel, pipeline, sh
 
                 async def fast_fail() -> None:
-                    await asyncio.sleep(0.05)
+                    await asyncio.sleep(0.3)
                     raise RuntimeError("fast-branch-boom")
 
                 async def slow_branch() -> None:
-                    await asyncio.sleep(30)
+                    await sh("sleep 60")
 
                 @pipeline(agent="linux")
                 async def main() -> None:
@@ -132,7 +132,12 @@ class ParallelAndBuildJobTest {
 
         jenkinsRule.assertLogContains("fast-branch-boom", run);
         assertTrue(
-                elapsedSeconds < 20,
-                "fail_fast=True should cancel the 30s branch immediately (took " + elapsedSeconds + "s)");
+                elapsedSeconds < 25,
+                "fail_fast=True should stop the 60s shell step immediately (took " + elapsedSeconds + "s)");
+        FlowExecution execution = run.getExecution();
+        assertNotNull(execution);
+        assertTrue(
+                execution.getCurrentExecutions(false).get().isEmpty(),
+                "No orphaned StepExecutions may remain active after fail_fast termination");
     }
 }

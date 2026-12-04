@@ -87,4 +87,26 @@ class AbortAndFailureTest {
         WorkflowRun finished = future.get(20, TimeUnit.SECONDS);
         jenkinsRule.assertBuildStatus(Result.ABORTED, finished);
     }
+
+    @Test
+    void abruptWorkerCrashWithoutExecutionCompleteFailsBuildPromptly(JenkinsRule jenkinsRule) throws Exception {
+        jenkinsRule.createOnlineSlave(Label.get("linux"));
+
+        String script = """
+                import os
+                from pypelines import pipeline
+
+                @pipeline(agent="linux")
+                async def main() -> None:
+                    os._exit(42)
+                """;
+
+        WorkflowJob job = jenkinsRule.createProject(WorkflowJob.class, "crash-python");
+        PythonFlowDefinition definition = new PythonFlowDefinition(script);
+        definition.setAgentLabel("linux");
+        job.setDefinition(definition);
+
+        WorkflowRun run = jenkinsRule.assertBuildStatus(Result.FAILURE, job.scheduleBuild2(0));
+        jenkinsRule.assertLogContains("Python worker exited unexpectedly with exit code 42", run);
+    }
 }

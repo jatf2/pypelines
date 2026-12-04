@@ -95,9 +95,32 @@ public final class RpcSession implements AutoCloseable {
                 .start();
         this.process = proc;
 
+        // Jenkins ProcStarter does not close stdout OutputStream when the remote process exits
+        // (to protect shared build logs). Close procStdout once proc terminates so readLoop sees EOF.
+        Thread exitWatcher = new Thread(
+                () -> {
+                    try {
+                        while (!closed && proc.isAlive()) {
+                            Thread.sleep(50);
+                        }
+                    } catch (IOException | InterruptedException ignored) {
+                        // Normal shutdown
+                    } finally {
+                        try {
+                            procStdout.close();
+                        } catch (IOException ignored) {
+                            // Ignore on close
+                        }
+                    }
+                },
+                "pypelines-proc-watcher");
+        exitWatcher.setDaemon(true);
+        exitWatcher.start();
+
         try {
             readLoop(new BufferedInputStream(pythonToJavaIn, 8192), handler);
         } finally {
+            exitWatcher.interrupt();
             closeStreamsQuietly();
         }
         return proc.join();
@@ -175,6 +198,9 @@ public final class RpcSession implements AutoCloseable {
                     throw e;
                 } catch (Exception e) {
                     throw new IOException("RPC handler failed for message " + msg.type(), e);
+                }
+                if (msg instanceof RpcMessage.ExecutionComplete) {
+                    break;
                 }
             }
         }

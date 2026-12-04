@@ -111,6 +111,12 @@ public class PythonFlowExecution extends FlowExecution {
     private transient volatile boolean executionCompleteReceived;
     private transient volatile boolean interrupted;
 
+    @Nullable
+    private transient volatile Result pendingResult;
+
+    @Nullable
+    private transient volatile Throwable pendingFailure;
+
     public PythonFlowExecution(FlowExecutionOwner owner, String script, @Nullable String agentLabel) {
         this(owner, script, null, null, agentLabel, captureCreatorUserId());
     }
@@ -226,13 +232,18 @@ public class PythonFlowExecution extends FlowExecution {
                                 + exitCode
                                 + " before sending execution_complete";
                         agentContext.listener().error("[pypelines] " + errMsg);
-                        completeExecution(Result.FAILURE, new IOException(errMsg));
+                        pendingResult = interrupted ? Result.ABORTED : Result.FAILURE;
+                        pendingFailure = new IOException(errMsg);
                     }
                 } finally {
+                    dispatcher.stopAll(new InterruptedException("Python worker session ended"));
                     this.activeRpcSession = null;
                     this.activeStepDispatcher = null;
                 }
             });
+            Result finalResult =
+                    pendingResult != null ? pendingResult : (interrupted ? Result.ABORTED : Result.SUCCESS);
+            completeExecution(finalResult, pendingFailure);
         } catch (InterruptedException | CancellationException e) {
             Thread.currentThread().interrupt();
             finishSafely(Result.ABORTED, e);
@@ -326,7 +337,7 @@ public class PythonFlowExecution extends FlowExecution {
             if (branchEnd.error() != null) {
                 endNode.addAction(new ErrorAction(toException(branchEnd.error())));
             }
-            recordAndNotifyHead(endNode, parent.getId(), branchEnd.branchId());
+            recordAndNotifyHead(endNode, parent.getId(), null);
             List<FlowNode> startParents = startNode.getParents();
             if (!startParents.isEmpty()) {
                 String parallelNodeId = startParents.get(0).getId();
@@ -369,9 +380,16 @@ public class PythonFlowExecution extends FlowExecution {
                 default -> Result.FAILURE;
             };
             Throwable failure = error != null ? toException(error) : null;
-            completeExecution(result, failure);
+            pendingResult = result;
+            pendingFailure = failure;
+            if (result != Result.SUCCESS) {
+                dispatcher.stopAll(
+                        failure != null
+                                ? failure
+                                : new InterruptedException("Pipeline ended with status: " + complete.status()));
+            }
         } else {
-            throw new IOException("Unsupported RPC message in Phase 3: " + message.type());
+            throw new IOException("Unsupported client RPC message: " + message.type());
         }
     }
 
@@ -582,7 +600,7 @@ public class PythonFlowExecution extends FlowExecution {
     }
 
     /** Persist a newly created head node, update branch pointer, and notify GraphListeners. */
-    public void recordAndNotifyHead(FlowNode node, @Nullable String replacedHeadId, String branchId)
+    public void recordAndNotifyHead(FlowNode node, @Nullable String replacedHeadId, @Nullable String branchId)
             throws IOException {
         recordNewHead(node, replacedHeadId, branchId);
         fireGraphListeners(node);
@@ -609,7 +627,7 @@ public class PythonFlowExecution extends FlowExecution {
     }
 
     /** Persist a newly created head node, optionally replacing a previous head. */
-    protected synchronized void recordNewHead(FlowNode node, @Nullable String replacedHeadId, String branchId)
+    protected synchronized void recordNewHead(FlowNode node, @Nullable String replacedHeadId, @Nullable String branchId)
             throws IOException {
         initTransientState();
         FlowNodeStorage nodeStorage = getStorage();
@@ -622,7 +640,9 @@ public class PythonFlowExecution extends FlowExecution {
         if (!headIds.contains(node.getId())) {
             headIds.add(node.getId());
         }
-        branchHeads.put(branchId, node);
+        if (branchId != null) {
+            branchHeads.put(branchId, node);
+        }
     }
 
     /** Finalize the FlowExecution by appending a FlowEndNode and flushing storage. */
