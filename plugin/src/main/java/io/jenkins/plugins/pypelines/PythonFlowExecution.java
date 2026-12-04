@@ -8,15 +8,28 @@ import edu.umd.cs.findbugs.annotations.Nullable;
 import hudson.ExtensionList;
 import hudson.model.Action;
 import hudson.model.Computer;
+import hudson.model.Queue;
 import hudson.model.Result;
+import hudson.model.Run;
+import hudson.model.TaskListener;
 import hudson.security.ACL;
+import io.jenkins.plugins.pypelines.graph.PythonBlockEndNode;
+import io.jenkins.plugins.pypelines.graph.PythonBlockStartNode;
+import io.jenkins.plugins.pypelines.rpc.ErrorInfo;
+import io.jenkins.plugins.pypelines.rpc.RpcMessage;
+import io.jenkins.plugins.pypelines.rpc.RpcSession;
+import io.jenkins.plugins.pypelines.runtime.AgentContext;
+import io.jenkins.plugins.pypelines.runtime.AgentSession;
+import io.jenkins.plugins.pypelines.steps.StepDispatcher;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
@@ -24,12 +37,15 @@ import java.util.logging.Logger;
 import jenkins.model.CauseOfInterruption;
 import jenkins.model.Jenkins;
 import org.jenkinsci.plugins.workflow.actions.ErrorAction;
+import org.jenkinsci.plugins.workflow.actions.LabelAction;
+import org.jenkinsci.plugins.workflow.actions.TimingAction;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
 import org.jenkinsci.plugins.workflow.flow.FlowExecutionOwner;
 import org.jenkinsci.plugins.workflow.flow.GraphListener;
 import org.jenkinsci.plugins.workflow.graph.FlowEndNode;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.graph.FlowStartNode;
+import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
 import org.jenkinsci.plugins.workflow.steps.StepExecution;
 import org.jenkinsci.plugins.workflow.support.storage.FlowNodeStorage;
 import org.jenkinsci.plugins.workflow.support.storage.SimpleXStreamFlowNodeStorage;
@@ -38,12 +54,14 @@ import org.springframework.security.core.Authentication;
 /**
  * {@link FlowExecution} backed by an isolated CPython worker communicating over NDJSON RPC.
  *
- * <p>All live runtime handles (storage, listeners, streams, processes) are {@code transient} so
- * Jenkins XStream serialization remains clean and deterministic.
+ * <p>All live runtime handles (storage, listeners, streams, processes, sessions) are {@code
+ * transient} so Jenkins XStream serialization remains clean and deterministic.
  */
 public class PythonFlowExecution extends FlowExecution {
 
     private static final Logger LOGGER = Logger.getLogger(PythonFlowExecution.class.getName());
+    private static final long CANCEL_GRACE_MILLIS = 5_000L;
+    private static final List<String> CAPABILITIES = List.of("stage", "echo", "sh");
 
     private final String script;
 
@@ -62,7 +80,21 @@ public class PythonFlowExecution extends FlowExecution {
     private transient FlowNodeStorage storage;
     private transient List<GraphListener> listeners;
     private transient Map<String, FlowNode> currentHeads;
+    private transient Map<String, FlowNode> branchHeads;
+    private transient Map<String, PythonBlockStartNode> activeBlocks;
     private transient Authentication authentication;
+
+    @Nullable
+    private transient volatile AgentSession activeAgentSession;
+
+    @Nullable
+    private transient volatile RpcSession activeRpcSession;
+
+    @Nullable
+    private transient volatile StepDispatcher activeStepDispatcher;
+
+    private transient volatile boolean executionCompleteReceived;
+    private transient volatile boolean interrupted;
 
     public PythonFlowExecution(FlowExecutionOwner owner, String script, @Nullable String agentLabel) {
         this.owner = owner;
@@ -78,6 +110,12 @@ public class PythonFlowExecution extends FlowExecution {
         }
         if (this.currentHeads == null) {
             this.currentHeads = new LinkedHashMap<>();
+        }
+        if (this.branchHeads == null) {
+            this.branchHeads = new HashMap<>();
+        }
+        if (this.activeBlocks == null) {
+            this.activeBlocks = new HashMap<>();
         }
         if (this.authentication == null) {
             this.authentication = ACL.SYSTEM2;
@@ -111,21 +149,165 @@ public class PythonFlowExecution extends FlowExecution {
     public void start() throws IOException {
         initTransientState();
         FlowStartNode startNode = new FlowStartNode(this, allocateNodeId());
+        startNode.addAction(new TimingAction());
         synchronized (this) {
             startNodeId = startNode.getId();
-            recordNewHead(startNode, null);
+            recordNewHead(startNode, null, "main");
         }
         fireGraphListeners(startNode);
 
-        // Phase 2 skeleton: complete asynchronously so WorkflowRun attaches its GraphListener.
-        // Phase 3 connects this async task to the isolated CPython worker on a Linux agent.
-        Computer.threadPoolForRemoting.submit(() -> {
-            try {
-                completeExecution(Result.SUCCESS, null);
-            } catch (IOException e) {
-                LOGGER.log(Level.SEVERE, "Failed to complete PythonFlowExecution", e);
+        Computer.threadPoolForRemoting.submit(this::runWorkerLifecycle);
+    }
+
+    private void runWorkerLifecycle() {
+        TaskListener listener = null;
+        try {
+            FlowExecutionOwner execOwner = getOwner();
+            listener = execOwner.getListener();
+            Queue.Executable executable = execOwner.getExecutable();
+            if (!(executable instanceof Run<?, ?> run)) {
+                throw new IOException("FlowExecutionOwner executable is not a Run: " + executable);
             }
-        });
+
+            AgentSession agentSession = new AgentSession(run, listener, agentLabel, script, getAuthentication2());
+            this.activeAgentSession = agentSession;
+
+            agentSession.execute((agentContext, sdkDir, stagedScript) -> {
+                StepDispatcher dispatcher = new StepDispatcher();
+                this.activeStepDispatcher = dispatcher;
+                try (RpcSession rpcSession = new RpcSession()) {
+                    this.activeRpcSession = rpcSession;
+                    int exitCode = rpcSession.run(
+                            agentContext,
+                            sdkDir,
+                            stagedScript,
+                            (msg, session) -> handleRpcMessage(msg, agentContext, dispatcher, session));
+                    if (!executionCompleteReceived && !isComplete()) {
+                        String errMsg = "Python worker exited unexpectedly with exit code "
+                                + exitCode
+                                + " before sending execution_complete";
+                        agentContext.listener().error("[pypelines] " + errMsg);
+                        completeExecution(Result.FAILURE, new IOException(errMsg));
+                    }
+                } finally {
+                    this.activeRpcSession = null;
+                    this.activeStepDispatcher = null;
+                }
+            });
+        } catch (InterruptedException | CancellationException e) {
+            Thread.currentThread().interrupt();
+            finishSafely(Result.ABORTED, e);
+        } catch (Throwable t) {
+            if (listener != null) {
+                listener.error("[pypelines] Pipeline execution failed: " + t.getMessage());
+            }
+            LOGGER.log(Level.WARNING, "PythonFlowExecution failed", t);
+            finishSafely(interrupted ? Result.ABORTED : Result.FAILURE, t);
+        } finally {
+            this.activeAgentSession = null;
+        }
+    }
+
+    private void handleRpcMessage(
+            RpcMessage message, AgentContext agentContext, StepDispatcher dispatcher, RpcSession session)
+            throws IOException {
+        if (message instanceof RpcMessage.Hello hello) {
+            String rootId;
+            synchronized (this) {
+                rootId = startNodeId != null ? startNodeId : "2";
+            }
+            session.send(new RpcMessage.HelloAck(hello.id(), rootId, CAPABILITIES));
+        } else if (message instanceof RpcMessage.StageStart stageStart) {
+            FlowNode parent = resolveParentNode(stageStart.parentNodeId(), stageStart.branchId());
+            StepDescriptor stageDescriptor = findStepDescriptor("stage");
+            PythonBlockStartNode stageNode =
+                    new PythonBlockStartNode(this, allocateNodeId(), "Stage", stageDescriptor, parent);
+            stageNode.addAction(new LabelAction(stageStart.name()));
+            stageNode.addAction(new TimingAction());
+            synchronized (this) {
+                activeBlocks.put(stageNode.getId(), stageNode);
+            }
+            recordAndNotifyHead(stageNode, parent.getId(), stageStart.branchId());
+            session.send(new RpcMessage.StageStarted(stageStart.id(), stageNode.getId()));
+        } else if (message instanceof RpcMessage.StageEnd stageEnd) {
+            PythonBlockStartNode startNode;
+            FlowNode latestParent;
+            synchronized (this) {
+                startNode = activeBlocks.remove(stageEnd.nodeId());
+                latestParent = branchHeads.getOrDefault(stageEnd.branchId(), startNode);
+            }
+            if (startNode == null) {
+                throw new IOException("Unknown stage_end node_id: " + stageEnd.nodeId());
+            }
+            FlowNode parent = latestParent != null ? latestParent : startNode;
+            PythonBlockEndNode endNode = new PythonBlockEndNode(this, allocateNodeId(), startNode, "Stage", parent);
+            endNode.addAction(new TimingAction());
+            if (stageEnd.error() != null) {
+                endNode.addAction(new ErrorAction(toException(stageEnd.error())));
+            }
+            recordAndNotifyHead(endNode, parent.getId(), stageEnd.branchId());
+            session.send(new RpcMessage.StageEnded(stageEnd.id(), endNode.getId()));
+        } else if (message instanceof RpcMessage.StepInvoke stepInvoke) {
+            FlowNode parent = resolveParentNode(stepInvoke.parentNodeId(), stepInvoke.branchId());
+            dispatcher.invoke(stepInvoke, this, agentContext, parent, session);
+        } else if (message instanceof RpcMessage.ExecutionComplete complete) {
+            executionCompleteReceived = true;
+            ErrorInfo error = complete.error();
+            if (error != null && error.traceback() != null && !error.traceback().isEmpty()) {
+                agentContext.listener().getLogger().println(error.traceback());
+            }
+            Result result = switch (complete.status()) {
+                case "success" -> Result.SUCCESS;
+                case "aborted" -> Result.ABORTED;
+                default -> Result.FAILURE;
+            };
+            Throwable failure = error != null ? toException(error) : null;
+            completeExecution(result, failure);
+        } else {
+            throw new IOException("Unsupported RPC message in Phase 3: " + message.type());
+        }
+    }
+
+    private FlowNode resolveParentNode(String parentNodeId, String branchId) throws IOException {
+        synchronized (this) {
+            FlowNode branchHead = branchHeads.get(branchId);
+            if (branchHead != null && branchHead.getId().equals(parentNodeId)) {
+                return branchHead;
+            }
+        }
+        FlowNode node = getNode(parentNodeId);
+        if (node != null) {
+            return node;
+        }
+        synchronized (this) {
+            FlowNode fallback = branchHeads.get(branchId);
+            if (fallback != null) {
+                return fallback;
+            }
+        }
+        throw new IOException("Unknown parent_node_id: " + parentNodeId);
+    }
+
+    @Nullable
+    private static StepDescriptor findStepDescriptor(String functionName) {
+        for (StepDescriptor d : StepDescriptor.all()) {
+            if (functionName.equals(d.getFunctionName())) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    private static Throwable toException(ErrorInfo error) {
+        return new RuntimeException(error.type() + ": " + error.message());
+    }
+
+    private void finishSafely(Result result, @Nullable Throwable failure) {
+        try {
+            completeExecution(result, failure);
+        } catch (IOException e) {
+            LOGGER.log(Level.SEVERE, "Failed to finalize PythonFlowExecution", e);
+        }
     }
 
     @Override
@@ -166,7 +348,11 @@ public class PythonFlowExecution extends FlowExecution {
 
     @Override
     public ListenableFuture<List<StepExecution>> getCurrentExecutions(boolean innerMostOnly) {
-        return Futures.immediateFuture(Collections.emptyList());
+        StepDispatcher dispatcher = this.activeStepDispatcher;
+        if (dispatcher == null) {
+            return Futures.immediateFuture(Collections.emptyList());
+        }
+        return Futures.immediateFuture(dispatcher.getActiveExecutions());
     }
 
     @Override
@@ -174,11 +360,31 @@ public class PythonFlowExecution extends FlowExecution {
         if (isComplete()) {
             return;
         }
+        interrupted = true;
         StringBuilder reason = new StringBuilder("Build interrupted");
         if (causes != null && causes.length > 0) {
             reason.append(": ").append(causes[0].getShortDescription());
         }
-        completeExecution(r, new InterruptedException(reason.toString()));
+        String reasonText = reason.toString();
+        InterruptedException cause = new InterruptedException(reasonText);
+
+        AgentSession agentSession = this.activeAgentSession;
+        if (agentSession != null) {
+            agentSession.cancelQueued();
+        }
+        StepDispatcher dispatcher = this.activeStepDispatcher;
+        if (dispatcher != null) {
+            dispatcher.stopAll(cause);
+        }
+        RpcSession rpcSession = this.activeRpcSession;
+        if (rpcSession != null) {
+            Computer.threadPoolForRemoting.submit(() -> {
+                rpcSession.cancelAndTerminate(reasonText, CANCEL_GRACE_MILLIS);
+                finishSafely(r, cause);
+            });
+        } else {
+            completeExecution(r, cause);
+        }
     }
 
     @Override
@@ -228,8 +434,16 @@ public class PythonFlowExecution extends FlowExecution {
         return authentication;
     }
 
+    /** Persist a newly created head node, update branch pointer, and notify GraphListeners. */
+    public void recordAndNotifyHead(FlowNode node, @Nullable String replacedHeadId, String branchId)
+            throws IOException {
+        recordNewHead(node, replacedHeadId, branchId);
+        fireGraphListeners(node);
+    }
+
     /** Persist a newly created head node, optionally replacing a previous head. */
-    protected synchronized void recordNewHead(FlowNode node, @Nullable String replacedHeadId) throws IOException {
+    protected synchronized void recordNewHead(FlowNode node, @Nullable String replacedHeadId, String branchId)
+            throws IOException {
         initTransientState();
         FlowNodeStorage nodeStorage = getStorage();
         nodeStorage.storeNode(node);
@@ -241,6 +455,7 @@ public class PythonFlowExecution extends FlowExecution {
         if (!headIds.contains(node.getId())) {
             headIds.add(node.getId());
         }
+        branchHeads.put(branchId, node);
     }
 
     /** Finalize the FlowExecution by appending a FlowEndNode and flushing storage. */
