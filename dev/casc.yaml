@@ -1,0 +1,59 @@
+# Local development Jenkins Configuration as Code (JCasC)
+# DO NOT use these dev-only credentials or anonymous admin settings in production.
+jenkins:
+  systemMessage: "Pypelines Local Dev Environment — Python 3 pipelines on isolated Linux agents"
+  numExecutors: 0
+  mode: EXCLUSIVE
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          password: "${JENKINS_ADMIN_PASSWORD:-admin}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+  nodes:
+    - permanent:
+        name: "python-agent"
+        labelString: "linux python"
+        numExecutors: 4
+        remoteFS: "/home/jenkins/agent"
+        retentionStrategy: "always"
+        launcher:
+          inbound:
+            webSocket: true
+
+unclassified:
+  location:
+    url: "http://localhost:8080/"
+
+jobs:
+  - script: |
+      freeStyleJob('downstream-job') {
+        description('Target downstream job triggered by 03-trigger-downstream')
+        parameters {
+          stringParam('ENV', 'dev', 'Target environment')
+          booleanParam('DRY_RUN', true, 'Dry run flag')
+        }
+        steps {
+          shell('echo "Downstream running for ENV=$ENV DRY_RUN=$DRY_RUN"')
+        }
+      }
+
+      def examplesDir = new File('/var/jenkins_home/examples')
+      def createPythonJob = { String jobName, String fileName, String desc ->
+        def scriptText = new File(examplesDir, fileName).getText('UTF-8')
+        pipelineJob(jobName) {
+          description(desc)
+          configure { node ->
+            def defNode = node / definition(class: 'io.jenkins.plugins.pypelines.PythonFlowDefinition')
+            defNode / script(scriptText)
+            defNode / agentLabel('linux')
+          }
+        }
+      }
+
+      createPythonJob('01-milestone1-basic', 'milestone1_basic.py', 'Milestone 1: stages, echo, and sh in real Python 3')
+      createPythonJob('02-parallel-stages', 'parallel_stages.py', 'Parallel branches with fail_fast and Pipeline Graph View')
+      createPythonJob('03-trigger-downstream', 'trigger_downstream.py', 'Trigger downstream job with native UpstreamCause')

@@ -11,7 +11,7 @@ else
   RUN := $(COMPOSE_DEV) run --rm dev bash -lc
 endif
 
-.PHONY: help dev-image shell check lint format test-sdk test-plugin build-sdk clean-caches
+.PHONY: help dev-image shell check lint format test-sdk test-plugin build-sdk dev-up dev-down clean-caches
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -46,6 +46,13 @@ test-plugin: ## Run Jenkins plugin unit and JenkinsRule integration tests
 
 build-sdk: ## Build the Python SDK wheel and sdist
 	$(RUN) "set -euo pipefail && cd sdk && uv build"
+
+dev-up: ## Build plugin .hpi and start local Jenkins controller + Linux Python agent (http://localhost:8080)
+	$(RUN) "set -euo pipefail && cd plugin && ./mvnw -B -DskipTests package"
+	docker compose -f dev/docker-compose.yml up --build
+
+dev-down: ## Stop local Jenkins dev stack and remove temporary volumes
+	docker compose -f dev/docker-compose.yml down -v
 
 clean-caches: ## Remove Docker named caches (Maven .m2, uv cache, SDK venv)
 	$(COMPOSE_DEV) down -v

@@ -22,9 +22,19 @@ make check
 
 # Open an interactive shell inside the dev container
 make shell
+
+# Start a local Jenkins controller + Linux Python agent + Pipeline Graph View (http://localhost:8080, admin/admin)
+make dev-up
 ```
 
 If you prefer running natively with local tools installed, pass `LOCAL=1` (for example, `LOCAL=1 make check`).
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Security Model](docs/security.md)
+- [Wire Protocol (`v1`)](protocol/README.md)
+- [Roadmap](docs/roadmap.md)
 
 ## License
 

@@ -1,0 +1,11 @@
+configuration-as-code
+jackson2-api
+job-dsl
+pipeline-build-step
+pipeline-graph-view
+workflow-api
+workflow-basic-steps
+workflow-durable-task-step
+workflow-job
+workflow-step-api
+workflow-support

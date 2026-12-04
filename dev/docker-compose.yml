@@ -1,0 +1,40 @@
+services:
+  controller:
+    build:
+      context: ..
+      dockerfile: dev/Dockerfile.controller
+      network: ${DOCKER_BUILD_NETWORK:-host}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./casc.yaml:/var/jenkins_home/casc.yaml:ro
+      - ../examples:/var/jenkins_home/examples:ro
+    environment:
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:-admin}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/login >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  agent:
+    build:
+      context: ..
+      dockerfile: dev/Dockerfile.agent
+      network: ${DOCKER_BUILD_NETWORK:-host}
+    depends_on:
+      controller:
+        condition: service_healthy
+    environment:
+      JENKINS_URL: http://controller:8080
+      JENKINS_AGENT_NAME: python-agent
+      JENKINS_WEB_SOCKET: "true"
+      JENKINS_AGENT_WORKDIR: /home/jenkins/agent
+    entrypoint:
+      - /bin/bash
+      - -lc
+      - |
+        SECRET=$$(curl -fsS -u "admin:$${JENKINS_ADMIN_PASSWORD:-admin}" \
+          "http://controller:8080/computer/python-agent/jenkins-agent.jnlp" \
+          | sed -n 's/.*<argument>\([0-9a-f]\{64\}\)<\/argument>.*/\1/p')
+        exec /usr/local/bin/jenkins-agent -url "$${JENKINS_URL}" -webSocket -workDir "$${JENKINS_AGENT_WORKDIR}" "$${SECRET}" "$${JENKINS_AGENT_NAME}"
