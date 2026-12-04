@@ -34,7 +34,12 @@ services:
       - /bin/bash
       - -lc
       - |
+        set -euo pipefail
         SECRET=$$(curl -fsS -u "admin:$${JENKINS_ADMIN_PASSWORD:-admin}" \
           "http://controller:8080/computer/python-agent/jenkins-agent.jnlp" \
-          | sed -n 's/.*<argument>\([0-9a-f]\{64\}\)<\/argument>.*/\1/p')
+          | sed -n 's/.*<argument>\([0-9a-f]\{64\}\)<\/argument>.*/\1/p' | head -n 1)
+        if [[ -z "$${SECRET}" ]]; then
+          echo "ERROR: Failed to retrieve inbound agent secret from Jenkins controller" >&2
+          exit 1
+        fi
         exec /usr/local/bin/jenkins-agent -url "$${JENKINS_URL}" -webSocket -workDir "$${JENKINS_AGENT_WORKDIR}" "$${SECRET}" "$${JENKINS_AGENT_NAME}"

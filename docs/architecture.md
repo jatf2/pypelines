@@ -41,5 +41,6 @@ sequenceDiagram
 
 ### 3. Jenkins Plugin (`plugin/src/main/java/io/jenkins/plugins/pypelines/`)
 - **No `workflow-cps` dependency:** Implements custom `PythonBlockStartNode`, `PythonBlockEndNode`, `PythonStepAtomNode`, and `PythonBranchLabelAction` (`ThreadNameAction`) directly over `workflow-api` and `workflow-step-api`.
-- **Queue & Workspace Leasing:** `AgentSession` acquires executors via Jenkins' `Queue` and leases workspaces via `WorkspaceList.allocate`, supporting dynamic cloud agents and safe concurrent builds.
+- **Queue & Workspace Leasing:** `AgentSession` acquires executors via Jenkins' `Queue` (always enforcing `(<agentLabel>) && !built-in`) and leases workspaces via `WorkspaceList.allocate`, staging SDK runtime files inside `WorkspaceList.tempDir(workspace)` (`workspace@tmp`) so the build workspace stays clean.
+  - *Note on v1 Agent Selection:* In v1.0, node selection is governed by the job's `agentLabel` setting in Jenkins before CPython starts. `@pipeline(agent="...")` in Python verifies `NODE_LABELS` at runtime and logs a warning if they differ (preparing for dynamic `async with node("..."):` in v2.0).
 - **Non-Blocking Step Dispatch:** `StepDispatcher` enforces a strict step allowlist, instantiates steps via `DescribableModel`, and forwards `StepContext` callbacks asynchronously over `Computer.threadPoolForRemoting`.
