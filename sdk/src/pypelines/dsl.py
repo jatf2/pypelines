@@ -111,16 +111,17 @@ async def stage(name: str) -> AsyncIterator[str]:
     client = get_active_client()
     scope = get_current_scope()
 
-    started = await client.request(
-        StageStartMessage(
-            id=new_message_id(),
-            name=name,
-            parent_node_id=scope.head_node_id,
-            branch_id=scope.branch_id,
-        ),
-        StageStartedMessage,
-    )
-    scope.head_node_id = started.node_id
+    async with scope.lock:
+        started = await client.request(
+            StageStartMessage(
+                id=new_message_id(),
+                name=name,
+                parent_node_id=scope.head_node_id,
+                branch_id=scope.branch_id,
+            ),
+            StageStartedMessage,
+        )
+        scope.head_node_id = started.node_id
 
     status: TerminalStatus = "success"
     error_info: ErrorInfo | None = None
@@ -137,36 +138,38 @@ async def stage(name: str) -> AsyncIterator[str]:
         raise
     finally:
         if not client.is_broken:
-            ended = await asyncio.shield(
-                client.request(
-                    StageEndMessage(
-                        id=new_message_id(),
-                        node_id=started.node_id,
-                        branch_id=scope.branch_id,
-                        status=status,
-                        error=error_info,
-                    ),
-                    StageEndedMessage,
+            async with scope.lock:
+                ended = await asyncio.shield(
+                    client.request(
+                        StageEndMessage(
+                            id=new_message_id(),
+                            node_id=started.node_id,
+                            branch_id=scope.branch_id,
+                            status=status,
+                            error=error_info,
+                        ),
+                        StageEndedMessage,
+                    )
                 )
-            )
-            scope.head_node_id = ended.node_id
+                scope.head_node_id = ended.node_id
 
 
 async def _invoke_step(step: str, arguments: dict[str, Any]) -> Any:
     client = get_active_client()
     scope = get_current_scope()
 
-    result = await client.request(
-        StepInvokeMessage(
-            id=new_message_id(),
-            step=step,
-            arguments=arguments,
-            parent_node_id=scope.head_node_id,
-            branch_id=scope.branch_id,
-        ),
-        StepResultMessage,
-    )
-    scope.head_node_id = result.node_id
+    async with scope.lock:
+        result = await client.request(
+            StepInvokeMessage(
+                id=new_message_id(),
+                step=step,
+                arguments=arguments,
+                parent_node_id=scope.head_node_id,
+                branch_id=scope.branch_id,
+            ),
+            StepResultMessage,
+        )
+        scope.head_node_id = result.node_id
 
     if result.status == "success":
         return result.value
@@ -248,21 +251,28 @@ async def parallel(
     if not branches:
         raise ValueError("parallel() requires at least one branch")
 
-    client = get_active_client()
-    parent_scope = get_current_scope()
-    branch_names = tuple(branches.keys())
+    try:
+        client = get_active_client()
+        parent_scope = get_current_scope()
+        branch_names = tuple(branches.keys())
 
-    p_started = await client.request(
-        ParallelStartMessage(
-            id=new_message_id(),
-            parent_node_id=parent_scope.head_node_id,
-            branch_id=parent_scope.branch_id,
-            branches=branch_names,
-            fail_fast=fail_fast,
-        ),
-        ParallelStartedMessage,
-    )
-    parent_scope.head_node_id = p_started.node_id
+        async with parent_scope.lock:
+            p_started = await client.request(
+                ParallelStartMessage(
+                    id=new_message_id(),
+                    parent_node_id=parent_scope.head_node_id,
+                    branch_id=parent_scope.branch_id,
+                    branches=branch_names,
+                    fail_fast=fail_fast,
+                ),
+                ParallelStartedMessage,
+            )
+            parent_scope.head_node_id = p_started.node_id
+    except BaseException:
+        for awaitable in branches.values():
+            if inspect.iscoroutine(awaitable):
+                awaitable.close()
+        raise
 
     async def _run_branch(branch_name: str, awaitable: Awaitable[T]) -> tuple[str, T]:
         child_branch_id = f"{parent_scope.branch_id}/{branch_name}"
@@ -363,16 +373,17 @@ async def parallel(
         raise
     finally:
         if not client.is_broken:
-            p_ended = await asyncio.shield(
-                client.request(
-                    ParallelEndMessage(
-                        id=new_message_id(),
-                        node_id=p_started.node_id,
-                        branch_id=parent_scope.branch_id,
-                        status=p_status,
-                        error=p_error,
-                    ),
-                    ParallelEndedMessage,
+            async with parent_scope.lock:
+                p_ended = await asyncio.shield(
+                    client.request(
+                        ParallelEndMessage(
+                            id=new_message_id(),
+                            node_id=p_started.node_id,
+                            branch_id=parent_scope.branch_id,
+                            status=p_status,
+                            error=p_error,
+                        ),
+                        ParallelEndedMessage,
+                    )
                 )
-            )
-            parent_scope.head_node_id = p_ended.node_id
+                parent_scope.head_node_id = p_ended.node_id

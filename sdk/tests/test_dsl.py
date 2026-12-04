@@ -277,3 +277,78 @@ def test_decorator_validation_and_script_loading(tmp_path: Path) -> None:
 async def test_sh_rejects_conflicting_return_flags() -> None:
     with pytest.raises(ValueError, match="cannot both be True"):
         await sh("echo hi", return_stdout=True, return_status=True)
+
+
+async def test_asyncio_gather_within_same_branch_chains_parent_node_ids() -> None:
+    server = FakeJenkinsServer()
+    await server.start()
+    try:
+
+        async def body() -> None:
+            async with stage("Gather stage"):
+                await asyncio.gather(echo("one"), echo("two"), echo("three"))
+
+        client = await server.connect_client()
+        status = await execute_pipeline(PipelineSpec(body=body), client)
+        assert status == "success"
+
+        steps = [m for m in server.received if isinstance(m, StepInvokeMessage)]
+        assert len(steps) == 3
+        parent_ids = [s.parent_node_id for s in steps]
+        assert len(set(parent_ids)) == 3, "Same-branch steps must chain distinct parent_node_ids"
+    finally:
+        await server.stop()
+
+
+def test_load_pipeline_script_supports_sibling_module_imports(tmp_path: Path) -> None:
+    subdir = tmp_path / "ci"
+    subdir.mkdir()
+    (subdir / "local_ci_helper.py").write_text("AGENT_NAME = 'linux'\n", encoding="utf-8")
+    script = subdir / "Jenkinsfile.py"
+    script.write_text(
+        "from local_ci_helper import AGENT_NAME\n"
+        "from pypelines import pipeline\n"
+        "@pipeline(agent=AGENT_NAME)\n"
+        "async def main() -> None:\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    spec = load_pipeline_script(script)
+    assert spec.agent == "linux"
+
+
+async def test_parallel_closes_coroutines_when_invoked_outside_session() -> None:
+    import warnings
+
+    async def dummy() -> int:
+        return 1
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(RuntimeError, match="No active Pypelines session"):
+            await parallel({"a": dummy(), "b": dummy()})
+    unawaited = [w for w in caught if issubclass(w.category, RuntimeWarning)]
+    assert unawaited == []
+
+
+async def test_agent_label_mismatch_emits_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("NODE_LABELS", "linux docker")
+    monkeypatch.setenv("NODE_NAME", "agent-1")
+
+    server = FakeJenkinsServer()
+    await server.start()
+    try:
+
+        async def body() -> None:
+            await echo("hello")
+
+        client = await server.connect_client()
+        status = await execute_pipeline(PipelineSpec(body=body, agent="gpu"), client)
+        assert status == "success"
+        captured = capsys.readouterr()
+        assert "Warning: @pipeline(agent='gpu') does not match" in captured.err
+    finally:
+        await server.stop()

@@ -60,6 +60,9 @@ def load_pipeline_script(script_path: str | Path) -> PipelineSpec:
         raise PipelineDefinitionError(f"Pipeline script not found: {path}")
 
     reset_registry()
+    for candidate_dir in (str(path.parent), os.getcwd()):
+        if candidate_dir not in sys.path:
+            sys.path.insert(0, candidate_dir)
     runpy.run_path(str(path), run_name="__main__")
     specs = get_registered_pipelines()
     if len(specs) == 0:
@@ -97,6 +100,7 @@ async def execute_pipeline(spec: PipelineSpec, client: ProtocolClient) -> Termin
         scope_token = set_current_scope(
             ExecutionScope(branch_id="main", head_node_id=ack.root_node_id)
         )
+        _warn_if_agent_mismatch(spec.agent)
 
         main_task = asyncio.create_task(spec.body(), name=f"pipeline:{spec.name}")
         client.set_main_task(main_task)
@@ -129,6 +133,26 @@ async def execute_pipeline(spec: PipelineSpec, client: ProtocolClient) -> Termin
             reset_current_scope(scope_token)
         reset_active_client(client_token)
         await client.close()
+
+
+def _warn_if_agent_mismatch(declared_agent: str | None) -> None:
+    if not declared_agent:
+        return
+    node_labels_raw = os.environ.get("NODE_LABELS")
+    if node_labels_raw is None:
+        return
+    labels = set(node_labels_raw.split())
+    node_name = os.environ.get("NODE_NAME", "")
+    if node_name:
+        labels.add(node_name)
+    if declared_agent not in labels:
+        print(
+            f"[pypelines] Warning: @pipeline(agent={declared_agent!r}) does not match "
+            f"assigned Jenkins node labels ({node_labels_raw!r}). In v1, node selection is "
+            "controlled by the Jenkins job 'agentLabel' setting.",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 async def _run_from_fds(

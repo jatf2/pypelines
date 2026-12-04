@@ -7,7 +7,7 @@ import contextlib
 import contextvars
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypeVar
 
 from pypelines.exceptions import PipelineAbortedError, ProtocolError
@@ -29,6 +29,7 @@ class ExecutionScope:
 
     branch_id: str
     head_node_id: str
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 _CURRENT_CLIENT: contextvars.ContextVar[ProtocolClient | None] = contextvars.ContextVar(
