@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "id": "99999999-9999-4999-8999-999999999993",
+  "type": "branch_end",
+  "node_id": "8",
+  "branch_id": "main/lint",
+  "status": "success",
+  "error": null
+}

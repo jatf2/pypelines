@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jatf2/pypelines/blob/main/protocol/v1/schema.json",
+  "title": "Pypelines RPC Protocol v1",
+  "description": "Versioned NDJSON RPC message envelope between the isolated CPython worker and the Jenkins controller plugin.",
+  "oneOf": [
+    { "$ref": "#/$defs/hello" },
+    { "$ref": "#/$defs/hello_ack" },
+    { "$ref": "#/$defs/stage_start" },
+    { "$ref": "#/$defs/stage_started" },
+    { "$ref": "#/$defs/stage_end" },
+    { "$ref": "#/$defs/stage_ended" },
+    { "$ref": "#/$defs/step_invoke" },
+    { "$ref": "#/$defs/step_result" },
+    { "$ref": "#/$defs/parallel_start" },
+    { "$ref": "#/$defs/parallel_started" },
+    { "$ref": "#/$defs/branch_start" },
+    { "$ref": "#/$defs/branch_started" },
+    { "$ref": "#/$defs/branch_end" },
+    { "$ref": "#/$defs/branch_ended" },
+    { "$ref": "#/$defs/parallel_end" },
+    { "$ref": "#/$defs/parallel_ended" },
+    { "$ref": "#/$defs/execution_complete" },
+    { "$ref": "#/$defs/cancel" }
+  ],
+  "$defs": {
+    "version": {
+      "const": 1
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "non_empty_string": {
+      "type": "string",
+      "minLength": 1
+    },
+    "terminal_status": {
+      "type": "string",
+      "enum": ["success", "failure", "aborted"]
+    },
+    "step_status": {
+      "type": "string",
+      "enum": ["success", "error", "aborted"]
+    },
+    "error_info": {
+      "type": "object",
+      "required": ["type", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "$ref": "#/$defs/non_empty_string" },
+        "message": { "type": "string" },
+        "traceback": { "type": ["string", "null"] }
+      }
+    },
+    "nullable_error_info": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/error_info" }
+      ]
+    },
+    "hello": {
+      "type": "object",
+      "required": ["version", "id", "type", "sdk_version", "python_version"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "hello" },
+        "sdk_version": { "$ref": "#/$defs/non_empty_string" },
+        "python_version": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "hello_ack": {
+      "type": "object",
+      "required": ["version", "id", "type", "root_node_id", "capabilities"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "hello_ack" },
+        "root_node_id": { "$ref": "#/$defs/non_empty_string" },
+        "capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        }
+      }
+    },
+    "stage_start": {
+      "type": "object",
+      "required": ["version", "id", "type", "name", "parent_node_id", "branch_id"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "stage_start" },
+        "name": { "$ref": "#/$defs/non_empty_string" },
+        "parent_node_id": { "$ref": "#/$defs/non_empty_string" },
+        "branch_id": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "stage_started": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "stage_started" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "stage_end": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id", "branch_id", "status", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "stage_end" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" },
+        "branch_id": { "$ref": "#/$defs/non_empty_string" },
+        "status": { "$ref": "#/$defs/terminal_status" },
+        "error": { "$ref": "#/$defs/nullable_error_info" }
+      }
+    },
+    "stage_ended": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "stage_ended" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "step_invoke": {
+      "type": "object",
+      "required": ["version", "id", "type", "step", "arguments", "parent_node_id", "branch_id"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "step_invoke" },
+        "step": { "$ref": "#/$defs/non_empty_string" },
+        "arguments": { "type": "object" },
+        "parent_node_id": { "$ref": "#/$defs/non_empty_string" },
+        "branch_id": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "step_result": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id", "status", "value", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "step_result" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" },
+        "status": { "$ref": "#/$defs/step_status" },
+        "value": {},
+        "error": { "$ref": "#/$defs/nullable_error_info" }
+      }
+    },
+    "parallel_start": {
+      "type": "object",
+      "required": ["version", "id", "type", "parent_node_id", "branch_id", "branches", "fail_fast"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "parallel_start" },
+        "parent_node_id": { "$ref": "#/$defs/non_empty_string" },
+        "branch_id": { "$ref": "#/$defs/non_empty_string" },
+        "branches": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "fail_fast": { "type": "boolean" }
+      }
+    },
+    "parallel_started": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "parallel_started" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "branch_start": {
+      "type": "object",
+      "required": ["version", "id", "type", "name", "parent_node_id", "branch_id"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "branch_start" },
+        "name": { "$ref": "#/$defs/non_empty_string" },
+        "parent_node_id": { "$ref": "#/$defs/non_empty_string" },
+        "branch_id": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "branch_started": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "branch_started" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "branch_end": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id", "branch_id", "status", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "branch_end" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" },
+        "branch_id": { "$ref": "#/$defs/non_empty_string" },
+        "status": { "$ref": "#/$defs/terminal_status" },
+        "error": { "$ref": "#/$defs/nullable_error_info" }
+      }
+    },
+    "branch_ended": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "branch_ended" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "parallel_end": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id", "branch_id", "status", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "parallel_end" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" },
+        "branch_id": { "$ref": "#/$defs/non_empty_string" },
+        "status": { "$ref": "#/$defs/terminal_status" },
+        "error": { "$ref": "#/$defs/nullable_error_info" }
+      }
+    },
+    "parallel_ended": {
+      "type": "object",
+      "required": ["version", "id", "type", "node_id"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "parallel_ended" },
+        "node_id": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "execution_complete": {
+      "type": "object",
+      "required": ["version", "id", "type", "status", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "execution_complete" },
+        "status": { "$ref": "#/$defs/terminal_status" },
+        "error": { "$ref": "#/$defs/nullable_error_info" }
+      }
+    },
+    "cancel": {
+      "type": "object",
+      "required": ["version", "id", "type", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "type": { "const": "cancel" },
+        "reason": { "type": "string" }
+      }
+    }
+  }
+}

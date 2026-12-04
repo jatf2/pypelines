@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "type": "stage_end",
+  "node_id": "3",
+  "branch_id": "main",
+  "status": "unstable",
+  "error": null
+}

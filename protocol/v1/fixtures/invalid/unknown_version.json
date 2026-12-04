@@ -1,0 +1,7 @@
+{
+  "version": 2,
+  "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "type": "hello",
+  "sdk_version": "0.1.0",
+  "python_version": "3.12.3"
+}

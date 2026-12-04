@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "77777777-7777-4777-8777-777777777777",
+  "type": "execution_complete",
+  "status": "failure",
+  "error": {
+    "type": "RuntimeError",
+    "message": "boom",
+    "traceback": "Traceback (most recent call last):\n  File \"Jenkinsfile.py\", line 10, in main\nRuntimeError: boom\n"
+  }
+}

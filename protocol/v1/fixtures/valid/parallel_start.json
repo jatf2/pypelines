@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "id": "99999999-9999-4999-8999-999999999991",
+  "type": "parallel_start",
+  "parent_node_id": "2",
+  "branch_id": "main",
+  "branches": ["lint", "test"],
+  "fail_fast": true
+}

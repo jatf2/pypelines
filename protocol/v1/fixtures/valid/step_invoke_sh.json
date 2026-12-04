@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "44444444-4444-4444-8444-444444444444",
+  "type": "step_invoke",
+  "step": "sh",
+  "arguments": {
+    "script": "uname -a",
+    "returnStdout": true,
+    "returnStatus": false
+  },
+  "parent_node_id": "3",
+  "branch_id": "main"
+}

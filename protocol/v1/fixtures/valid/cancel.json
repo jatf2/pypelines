@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "88888888-8888-4888-8888-888888888888",
+  "type": "cancel",
+  "reason": "User aborted build"
+}
