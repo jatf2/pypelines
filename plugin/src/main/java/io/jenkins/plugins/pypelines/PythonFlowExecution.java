@@ -12,6 +12,8 @@ import hudson.model.Queue;
 import hudson.model.Result;
 import hudson.model.Run;
 import hudson.model.TaskListener;
+import hudson.model.User;
+import hudson.model.queue.Tasks;
 import hudson.scm.SCM;
 import hudson.security.ACL;
 import io.jenkins.plugins.pypelines.graph.PythonBlockEndNode;
@@ -51,6 +53,7 @@ import org.jenkinsci.plugins.workflow.steps.StepExecution;
 import org.jenkinsci.plugins.workflow.support.storage.FlowNodeStorage;
 import org.jenkinsci.plugins.workflow.support.storage.SimpleXStreamFlowNodeStorage;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 
 /**
  * {@link FlowExecution} backed by an isolated CPython worker communicating over NDJSON RPC.
@@ -77,6 +80,9 @@ public class PythonFlowExecution extends FlowExecution {
     @Nullable
     private final String agentLabel;
 
+    @Nullable
+    private final String user;
+
     private int nextNodeId = 1;
     private final List<String> headIds = new ArrayList<>();
 
@@ -92,7 +98,6 @@ public class PythonFlowExecution extends FlowExecution {
     private transient Map<String, FlowNode> branchHeads;
     private transient Map<String, PythonBlockStartNode> activeBlocks;
     private transient Map<String, List<FlowNode>> parallelBranchEnds;
-    private transient Authentication authentication;
 
     @Nullable
     private transient volatile AgentSession activeAgentSession;
@@ -107,23 +112,33 @@ public class PythonFlowExecution extends FlowExecution {
     private transient volatile boolean interrupted;
 
     public PythonFlowExecution(FlowExecutionOwner owner, String script, @Nullable String agentLabel) {
-        this.owner = owner;
-        this.script = script;
-        this.scm = null;
-        this.scriptPath = null;
-        this.agentLabel = agentLabel;
-        this.authentication = Jenkins.getAuthentication2();
-        initTransientState();
+        this(owner, script, null, null, agentLabel, captureCreatorUserId());
     }
 
     public PythonFlowExecution(FlowExecutionOwner owner, SCM scm, String scriptPath, @Nullable String agentLabel) {
+        this(owner, null, scm, scriptPath, agentLabel, captureCreatorUserId());
+    }
+
+    PythonFlowExecution(
+            FlowExecutionOwner owner,
+            @Nullable String script,
+            @Nullable SCM scm,
+            @Nullable String scriptPath,
+            @Nullable String agentLabel,
+            @Nullable String user) {
         this.owner = owner;
-        this.script = null;
+        this.script = script;
         this.scm = scm;
         this.scriptPath = scriptPath;
         this.agentLabel = agentLabel;
-        this.authentication = Jenkins.getAuthentication2();
+        this.user = user;
         initTransientState();
+    }
+
+    @Nullable
+    private static String captureCreatorUserId() {
+        Authentication auth = Jenkins.getAuthentication2();
+        return auth.equals(ACL.SYSTEM2) ? null : auth.getName();
     }
 
     private synchronized void initTransientState() {
@@ -141,9 +156,6 @@ public class PythonFlowExecution extends FlowExecution {
         }
         if (this.parallelBranchEnds == null) {
             this.parallelBranchEnds = new HashMap<>();
-        }
-        if (this.authentication == null) {
-            this.authentication = ACL.SYSTEM2;
         }
     }
 
@@ -543,8 +555,30 @@ public class PythonFlowExecution extends FlowExecution {
     @NonNull
     @Override
     public Authentication getAuthentication2() {
-        initTransientState();
-        return authentication;
+        if (user != null) {
+            User u = User.getById(user, false);
+            if (u == null) {
+                return Jenkins.ANONYMOUS2;
+            }
+            try {
+                return u.impersonate2();
+            } catch (UsernameNotFoundException e) {
+                LOGGER.log(Level.WARNING, "Recorded build user '" + user + "' not found; using ANONYMOUS", e);
+                return Jenkins.ANONYMOUS2;
+            }
+        }
+        FlowExecutionOwner execOwner = getOwner();
+        if (execOwner != null) {
+            try {
+                Queue.Executable executable = execOwner.getExecutable();
+                if (executable instanceof Run<?, ?> r && r.getParent() instanceof Queue.Task task) {
+                    return Tasks.getAuthenticationOf2(task);
+                }
+            } catch (IOException e) {
+                LOGGER.log(Level.FINE, "Could not resolve owner executable for authentication", e);
+            }
+        }
+        return ACL.SYSTEM2;
     }
 
     /** Persist a newly created head node, update branch pointer, and notify GraphListeners. */

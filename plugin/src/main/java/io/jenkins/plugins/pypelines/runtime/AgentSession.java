@@ -22,6 +22,7 @@ import hudson.scm.SCM;
 import hudson.scm.SCMRevisionState;
 import hudson.security.ACL;
 import hudson.slaves.WorkspaceList;
+import io.jenkins.plugins.pypelines.PythonScmFlowDefinition;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collection;
@@ -86,9 +87,17 @@ public final class AgentSession {
         this.authentication = authentication;
     }
 
+    /** Build an agent label expression guaranteed to exclude the Jenkins controller node. */
+    public static String buildSafeAgentLabelExpression(@Nullable String agentLabel) {
+        if (agentLabel == null || agentLabel.isBlank()) {
+            return NON_CONTROLLER_LABEL;
+        }
+        return "(" + agentLabel.trim() + ") && " + NON_CONTROLLER_LABEL;
+    }
+
     /** Schedule on Jenkins' Queue, lease workspace, stage SDK + script, and run body. */
     public void execute(SessionBody body) throws Exception {
-        String labelExpr = (agentLabel != null && !agentLabel.isBlank()) ? agentLabel : NON_CONTROLLER_LABEL;
+        String labelExpr = buildSafeAgentLabelExpression(agentLabel);
         Label label = Label.parseExpression(labelExpr);
         listener.getLogger().println("[pypelines] Waiting for an available agent matching label '" + labelExpr + "'");
 
@@ -126,8 +135,12 @@ public final class AgentSession {
                         }
                         env.putAll(run.getEnvironment(listener));
 
-                        FilePath runtimeDir = workspace.child(
-                                ".pypelines-" + UUID.randomUUID().toString().substring(0, 8));
+                        FilePath tempBase = WorkspaceList.tempDir(workspace);
+                        if (tempBase == null) {
+                            tempBase = workspace.withSuffix("@tmp");
+                        }
+                        FilePath runtimeDir = tempBase.child(
+                                "pypelines-" + UUID.randomUUID().toString().substring(0, 8));
                         FilePath sdkDir = runtimeDir.child("sdk");
                         FilePath scriptFile = runtimeDir.child("Jenkinsfile.py");
                         try {
@@ -136,11 +149,19 @@ public final class AgentSession {
                             if (script != null) {
                                 scriptFile.write(script, "UTF-8");
                             } else if (scm != null && scriptPath != null) {
+                                String safeScriptPath = PythonScmFlowDefinition.validateRelativeScriptPath(scriptPath);
                                 scm.checkout(run, launcher, workspace, listener, null, SCMRevisionState.NONE);
-                                FilePath checkedOutScript = workspace.child(scriptPath);
+                                FilePath checkedOutScript = workspace.child(safeScriptPath);
+                                String wsPrefix = workspace.getRemote().endsWith("/")
+                                        ? workspace.getRemote()
+                                        : workspace.getRemote() + "/";
+                                if (!checkedOutScript.getRemote().startsWith(wsPrefix)) {
+                                    throw new SecurityException(
+                                            "Resolved scriptPath escaped workspace: " + safeScriptPath);
+                                }
                                 if (!checkedOutScript.exists()) {
                                     throw new IOException(
-                                            "Pipeline script '" + scriptPath + "' not found after SCM checkout");
+                                            "Pipeline script '" + safeScriptPath + "' not found after SCM checkout");
                                 }
                                 scriptFile = checkedOutScript;
                             } else {

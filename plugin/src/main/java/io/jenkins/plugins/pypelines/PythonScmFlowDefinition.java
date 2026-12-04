@@ -10,6 +10,7 @@ import hudson.model.Queue;
 import hudson.model.Run;
 import hudson.model.TaskListener;
 import hudson.scm.SCM;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Collections;
@@ -41,7 +42,25 @@ public class PythonScmFlowDefinition extends FlowDefinition {
     public PythonScmFlowDefinition(SCM scm, @Nullable String scriptPath) {
         this.scm = scm;
         String trimmed = Util.fixEmptyAndTrim(scriptPath);
-        this.scriptPath = trimmed != null ? trimmed : DEFAULT_SCRIPT_PATH;
+        this.scriptPath = validateRelativeScriptPath(trimmed != null ? trimmed : DEFAULT_SCRIPT_PATH);
+    }
+
+    /** Validate that scriptPath is a safe relative path within the workspace (no traversal). */
+    public static String validateRelativeScriptPath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            throw new IllegalArgumentException("Pipeline scriptPath must not be blank");
+        }
+        String normalized = rawPath.replace('\\', '/');
+        if (normalized.startsWith("/") || normalized.contains(":")) {
+            throw new IllegalArgumentException("Pipeline scriptPath must be a relative path: " + rawPath);
+        }
+        for (String segment : normalized.split("/")) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+                throw new IllegalArgumentException(
+                        "Pipeline scriptPath must not contain '.', '..', or empty segments: " + rawPath);
+            }
+        }
+        return normalized;
     }
 
     public SCM getScm() {
@@ -85,25 +104,30 @@ public class PythonScmFlowDefinition extends FlowDefinition {
             return null;
         }
         Item item = run.getParent();
-        try (SCMFileSystem fs = SCMFileSystem.of(item, scm)) {
-            if (fs == null) {
-                return null;
-            }
-            SCMFile file = fs.child(scriptPath);
-            if (!file.exists()) {
-                throw new IOException("Pipeline script '" + scriptPath + "' not found in SCM " + scm.getKey());
-            }
-            listener.getLogger().println("[pypelines] Obtained " + scriptPath + " via lightweight SCM checkout");
-            return file.contentAsString();
-        } catch (IOException | InterruptedException e) {
-            if (e.getMessage() != null && e.getMessage().contains("not found in SCM")) {
-                throw e;
-            }
+        String safePath = validateRelativeScriptPath(scriptPath);
+
+        SCMFileSystem fs;
+        try {
+            fs = SCMFileSystem.of(item, scm);
+        } catch (InterruptedException e) {
+            throw e;
+        } catch (IOException e) {
             listener.getLogger()
                     .println("[pypelines] Lightweight SCM checkout unavailable ("
                             + e.getMessage()
                             + "); falling back to agent checkout");
             return null;
+        }
+        if (fs == null) {
+            return null;
+        }
+        try (SCMFileSystem openedFs = fs) {
+            SCMFile file = openedFs.child(safePath);
+            if (!file.exists() || !file.isFile()) {
+                throw new FileNotFoundException("Pipeline script '" + safePath + "' not found in SCM " + scm.getKey());
+            }
+            listener.getLogger().println("[pypelines] Obtained " + safePath + " via lightweight SCM checkout");
+            return file.contentAsString();
         }
     }
 
