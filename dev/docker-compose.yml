@@ -42,4 +42,5 @@ services:
           echo "ERROR: Failed to retrieve inbound agent secret from Jenkins controller" >&2
           exit 1
         fi
-        exec /usr/local/bin/jenkins-agent -url "$${JENKINS_URL}" -webSocket -workDir "$${JENKINS_AGENT_WORKDIR}" "$${SECRET}" "$${JENKINS_AGENT_NAME}"
+        export JENKINS_SECRET="$${SECRET}"
+        exec /usr/local/bin/jenkins-agent
