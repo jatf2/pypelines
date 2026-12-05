@@ -716,11 +716,19 @@ public class PythonFlowExecution extends FlowExecution {
 
     protected void fireGraphListeners(FlowNode node) {
         initTransientState();
-        for (GraphListener listener : listeners) {
-            notifyListenerSafely(listener, node);
+        List<GraphListener> allListeners = new ArrayList<>(listeners);
+        for (GraphListener ext : ExtensionList.lookup(GraphListener.class)) {
+            allListeners.add(ext);
         }
-        for (GraphListener listener : ExtensionList.lookup(GraphListener.class)) {
-            notifyListenerSafely(listener, node);
+        for (GraphListener listener : allListeners) {
+            if (listener instanceof GraphListener.Synchronous) {
+                notifyListenerSafely(listener, node);
+            }
+        }
+        for (GraphListener listener : allListeners) {
+            if (!(listener instanceof GraphListener.Synchronous)) {
+                notifyListenerSafely(listener, node);
+            }
         }
     }
 
