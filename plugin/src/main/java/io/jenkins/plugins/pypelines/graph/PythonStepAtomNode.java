@@ -1,43 +1,32 @@
 package io.jenkins.plugins.pypelines.graph;
 
 import edu.umd.cs.findbugs.annotations.Nullable;
+import org.jenkinsci.plugins.workflow.cps.nodes.StepAtomNode;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
-import org.jenkinsci.plugins.workflow.graph.AtomNode;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
-import org.jenkinsci.plugins.workflow.graph.StepNode;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
 
-/** Custom AtomNode representing a single Jenkins step invoked from Python (no workflow-cps). */
-public class PythonStepAtomNode extends AtomNode implements StepNode {
+/**
+ * {@link StepAtomNode} subclass representing a single Jenkins step invoked from Python so
+ * {@code pipeline-graph-view} maps it cleanly as a {@code STEP} node without Groovy CPS.
+ */
+public class PythonStepAtomNode extends StepAtomNode {
 
     @Nullable
-    private final String descriptorId;
+    private transient FlowExecution pythonExec;
 
     private final String stepName;
 
-    @Nullable
-    private transient StepDescriptor descriptor;
-
     public PythonStepAtomNode(
-            FlowExecution exec, String id, String stepName, @Nullable StepDescriptor descriptor, FlowNode... parents) {
-        super(exec, id, parents);
+            FlowExecution exec, String id, String stepName, @Nullable StepDescriptor descriptor, FlowNode parent) {
+        super(CpsExecutionBridge.create(exec, id), descriptor, parent);
+        this.pythonExec = exec;
         this.stepName = stepName;
-        this.descriptor = descriptor;
-        this.descriptorId = descriptor != null ? descriptor.getId() : null;
     }
 
     @Override
-    @Nullable
-    public StepDescriptor getDescriptor() {
-        if (descriptor == null && descriptorId != null) {
-            for (StepDescriptor candidate : StepDescriptor.all()) {
-                if (descriptorId.equals(candidate.getId())) {
-                    descriptor = candidate;
-                    break;
-                }
-            }
-        }
-        return descriptor;
+    public FlowExecution getExecution() {
+        return pythonExec != null ? pythonExec : super.getExecution();
     }
 
     @Override

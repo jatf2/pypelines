@@ -1,8 +1,10 @@
 package io.jenkins.plugins.pypelines;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import hudson.model.Label;
@@ -69,6 +71,9 @@ class PythonFlowExecutionTest {
         long stepAtomCount = 0;
         for (FlowNode node : nodes) {
             if (node instanceof PythonBlockStartNode) {
+                assertSame(execution, node.getExecution());
+                node.iterateEnclosingBlocks().forEach(ignored -> {});
+                assertFalse(node.getEnclosingBlocks().isEmpty(), "Stage block must be enclosed by FlowStartNode");
                 LabelAction label = node.getAction(LabelAction.class);
                 if (label != null) {
                     stageLabels.add(label.getDisplayName());
@@ -76,6 +81,8 @@ class PythonFlowExecutionTest {
             } else if (node instanceof PythonBlockEndNode) {
                 blockEndCount++;
             } else if (node instanceof PythonStepAtomNode) {
+                assertSame(execution, node.getExecution());
+                node.iterateEnclosingBlocks().forEach(ignored -> {});
                 stepAtomCount++;
                 // Every step in Milestone 1 must be enclosed by its stage block
                 List<? extends BlockStartNode> enclosing = node.getEnclosingBlocks();
