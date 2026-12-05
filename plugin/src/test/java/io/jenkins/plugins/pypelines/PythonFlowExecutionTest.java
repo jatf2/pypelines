@@ -12,6 +12,7 @@ import hudson.model.Result;
 import io.jenkins.plugins.pypelines.graph.PythonBlockEndNode;
 import io.jenkins.plugins.pypelines.graph.PythonBlockStartNode;
 import io.jenkins.plugins.pypelines.graph.PythonStepAtomNode;
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +29,7 @@ import org.jenkinsci.plugins.workflow.graphanalysis.DepthFirstScanner;
 import org.jenkinsci.plugins.workflow.graphanalysis.FlowScanningUtils;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.support.storage.SimpleXStreamFlowNodeStorage;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
@@ -101,5 +103,19 @@ class PythonFlowExecutionTest {
         List<FlowNode> labelledBlocks = scanner.filteredNodes(
                 execution.getCurrentHeads(), FlowScanningUtils.hasActionPredicate(LabelAction.class));
         assertEquals(2, labelledBlocks.size());
+
+        // Verify XStream storage reload preserves execution binding, descriptors, and enclosing blocks
+        SimpleXStreamFlowNodeStorage freshStorage =
+                new SimpleXStreamFlowNodeStorage(execution, new File(run.getRootDir(), "workflow"));
+        for (FlowNode original : nodes) {
+            FlowNode reloaded = freshStorage.getNode(original.getId());
+            assertNotNull(reloaded);
+            assertSame(execution, reloaded.getExecution());
+            reloaded.iterateEnclosingBlocks().forEach(ignored -> {});
+            if (reloaded instanceof PythonBlockStartNode reloadedStage) {
+                assertTrue(reloadedStage.isBody(), "Reloaded stage node must retain BodyInvocationAction");
+                assertNotNull(reloadedStage.getDescriptor(), "Reloaded stage node must resolve StepDescriptor");
+            }
+        }
     }
 }

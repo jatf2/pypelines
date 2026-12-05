@@ -1,6 +1,7 @@
 package io.jenkins.plugins.pypelines;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,11 +22,13 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
 import org.jenkinsci.plugins.workflow.actions.ThreadNameAction;
+import org.jenkinsci.plugins.workflow.cps.steps.ParallelStep;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
 import org.jenkinsci.plugins.workflow.graph.FlowGraphWalker;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.support.steps.StageStep;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
@@ -85,12 +88,27 @@ class ParallelAndBuildJobTest {
         assertNotNull(execution);
 
         Set<String> threadNames = new HashSet<>();
+        int parallelBlocks = 0;
+        int parallelBranches = 0;
+        int nestedStages = 0;
         boolean foundParallelJoinWithTwoParents = false;
         for (FlowNode node : new FlowGraphWalker(execution)) {
-            if (node instanceof PythonBlockStartNode) {
-                ThreadNameAction tna = node.getAction(ThreadNameAction.class);
+            node.iterateEnclosingBlocks().forEach(ignored -> {});
+            if (node instanceof PythonBlockStartNode startNode) {
+                ThreadNameAction tna = startNode.getAction(ThreadNameAction.class);
                 if (tna != null) {
                     threadNames.add(tna.getThreadName());
+                    assertTrue(startNode.isBody(), "Parallel branch node must carry BodyInvocationAction");
+                    assertEquals(
+                            ParallelStep.DescriptorImpl.class,
+                            startNode.getDescriptor().getClass());
+                    parallelBranches++;
+                } else if (startNode.getDescriptor() instanceof ParallelStep.DescriptorImpl) {
+                    assertFalse(startNode.isBody(), "Outer parallel block must not carry BodyInvocationAction");
+                    parallelBlocks++;
+                } else if (startNode.getDescriptor() instanceof StageStep.DescriptorImpl) {
+                    assertTrue(startNode.isBody(), "Stage block must carry BodyInvocationAction");
+                    nestedStages++;
                 }
             } else if (node instanceof PythonBlockEndNode && node.getParents().size() == 2) {
                 foundParallelJoinWithTwoParents = true;
@@ -98,6 +116,9 @@ class ParallelAndBuildJobTest {
         }
 
         assertEquals(Set.of("lint", "tests"), threadNames);
+        assertEquals(1, parallelBlocks, "Expected 1 outer parallel block");
+        assertEquals(2, parallelBranches, "Expected 2 parallel branches");
+        assertEquals(2, nestedStages, "Expected 2 nested stages inside parallel branches");
         assertTrue(foundParallelJoinWithTwoParents, "Parallel BlockEndNode must join both sibling branch end nodes");
     }
 
