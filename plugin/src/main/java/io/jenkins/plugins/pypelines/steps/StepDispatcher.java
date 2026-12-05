@@ -7,7 +7,7 @@ import hudson.model.Computer;
 import hudson.model.ParameterValue;
 import hudson.model.StringParameterValue;
 import io.jenkins.plugins.pypelines.PythonFlowExecution;
-import io.jenkins.plugins.pypelines.graph.PythonStepAtomNode;
+import io.jenkins.plugins.pypelines.graph.GraphNodeFactory;
 import io.jenkins.plugins.pypelines.rpc.ErrorInfo;
 import io.jenkins.plugins.pypelines.rpc.RpcMessage;
 import io.jenkins.plugins.pypelines.rpc.RpcSession;
@@ -27,6 +27,7 @@ import org.jenkinsci.plugins.structs.describable.DescribableModel;
 import org.jenkinsci.plugins.workflow.actions.ArgumentsAction;
 import org.jenkinsci.plugins.workflow.actions.ErrorAction;
 import org.jenkinsci.plugins.workflow.actions.TimingAction;
+import org.jenkinsci.plugins.workflow.graph.AtomNode;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.steps.Step;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
@@ -97,8 +98,8 @@ public final class StepDispatcher {
             return;
         }
 
-        PythonStepAtomNode atomNode =
-                new PythonStepAtomNode(execution, execution.allocateNodeId(), stepName, descriptor, parentNode);
+        AtomNode atomNode = GraphNodeFactory.createStepAtomNode(
+                execution, execution.allocateNodeId(), stepName, descriptor, parentNode);
         atomNode.addAction(new TimingAction());
         atomNode.addAction(new PythonArgumentsAction(request.arguments()));
         execution.recordAndNotifyHead(atomNode, parentNode.getId(), request.branchId());

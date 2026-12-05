@@ -16,8 +16,8 @@ import hudson.model.User;
 import hudson.model.queue.Tasks;
 import hudson.scm.SCM;
 import hudson.security.ACL;
+import io.jenkins.plugins.pypelines.graph.GraphNodeFactory;
 import io.jenkins.plugins.pypelines.graph.PythonBlockEndNode;
-import io.jenkins.plugins.pypelines.graph.PythonBlockStartNode;
 import io.jenkins.plugins.pypelines.graph.PythonBranchLabelAction;
 import io.jenkins.plugins.pypelines.rpc.ErrorInfo;
 import io.jenkins.plugins.pypelines.rpc.RpcMessage;
@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.CauseOfInterruption;
@@ -46,6 +47,7 @@ import org.jenkinsci.plugins.workflow.actions.TimingAction;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
 import org.jenkinsci.plugins.workflow.flow.FlowExecutionOwner;
 import org.jenkinsci.plugins.workflow.flow.GraphListener;
+import org.jenkinsci.plugins.workflow.graph.BlockStartNode;
 import org.jenkinsci.plugins.workflow.graph.FlowEndNode;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.graph.FlowStartNode;
@@ -97,8 +99,11 @@ public class PythonFlowExecution extends FlowExecution {
     private transient List<GraphListener> listeners;
     private transient Map<String, FlowNode> currentHeads;
     private transient Map<String, FlowNode> branchHeads;
-    private transient Map<String, PythonBlockStartNode> activeBlocks;
+    private transient Map<String, BlockStartNode> activeBlocks;
     private transient Map<String, List<FlowNode>> parallelBranchEnds;
+
+    @Nullable
+    private transient Object cpsBridge;
 
     @Nullable
     private transient volatile AgentSession activeAgentSession;
@@ -178,6 +183,34 @@ public class PythonFlowExecution extends FlowExecution {
 
     public synchronized String allocateNodeId() {
         return String.valueOf(++nextNodeId);
+    }
+
+    /** Return or lazily create the shared optional CPS execution bridge for this execution. */
+    public synchronized Object getOrCreateCpsBridge(Supplier<Object> factory) {
+        if (cpsBridge == null) {
+            cpsBridge = factory.get();
+        }
+        return cpsBridge;
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) {
+            return true;
+        }
+        if (!(obj instanceof FlowExecution)) {
+            return false;
+        }
+        Object bridge;
+        synchronized (this) {
+            bridge = cpsBridge;
+        }
+        return bridge != null && bridge == obj;
+    }
+
+    @Override
+    public int hashCode() {
+        return System.identityHashCode(this);
     }
 
     private synchronized FlowNodeStorage getStorage() throws IOException {
@@ -271,7 +304,7 @@ public class PythonFlowExecution extends FlowExecution {
         } else if (message instanceof RpcMessage.StageStart stageStart) {
             FlowNode parent = resolveParentNode(stageStart.parentNodeId(), stageStart.branchId());
             StepDescriptor stageDescriptor = findStepDescriptor("stage");
-            PythonBlockStartNode stageNode = new PythonBlockStartNode(this, stageDescriptor, parent);
+            BlockStartNode stageNode = GraphNodeFactory.createBlockStartNode(this, "Stage", stageDescriptor, parent);
             stageNode.addAction(new BodyInvocationAction());
             stageNode.addAction(new LabelAction(stageStart.name()));
             stageNode.addAction(new TimingAction());
@@ -281,7 +314,7 @@ public class PythonFlowExecution extends FlowExecution {
             recordAndNotifyHead(stageNode, parent.getId(), stageStart.branchId());
             session.send(new RpcMessage.StageStarted(stageStart.id(), stageNode.getId()));
         } else if (message instanceof RpcMessage.StageEnd stageEnd) {
-            PythonBlockStartNode startNode;
+            BlockStartNode startNode;
             FlowNode latestParent;
             synchronized (this) {
                 startNode = activeBlocks.remove(stageEnd.nodeId());
@@ -304,7 +337,7 @@ public class PythonFlowExecution extends FlowExecution {
         } else if (message instanceof RpcMessage.ParallelStart parallelStart) {
             FlowNode parent = resolveParentNode(parallelStart.parentNodeId(), parallelStart.branchId());
             StepDescriptor parallelDescriptor = findStepDescriptor("parallel");
-            PythonBlockStartNode pNode = new PythonBlockStartNode(this, parallelDescriptor, parent);
+            BlockStartNode pNode = GraphNodeFactory.createBlockStartNode(this, "Parallel", parallelDescriptor, parent);
             pNode.addAction(new TimingAction());
             synchronized (this) {
                 activeBlocks.put(pNode.getId(), pNode);
@@ -315,7 +348,8 @@ public class PythonFlowExecution extends FlowExecution {
         } else if (message instanceof RpcMessage.BranchStart branchStart) {
             FlowNode parent = resolveParentNode(branchStart.parentNodeId(), branchStart.branchId());
             StepDescriptor parallelDescriptor = findStepDescriptor("parallel");
-            PythonBlockStartNode bNode = new PythonBlockStartNode(this, parallelDescriptor, parent);
+            BlockStartNode bNode = GraphNodeFactory.createBlockStartNode(
+                    this, "Branch: " + branchStart.name(), parallelDescriptor, parent);
             bNode.addAction(new BodyInvocationAction());
             bNode.addAction(new PythonBranchLabelAction(branchStart.name()));
             bNode.addAction(new TimingAction());
@@ -325,7 +359,7 @@ public class PythonFlowExecution extends FlowExecution {
             recordAndNotifyHead(bNode, parent.getId(), branchStart.branchId());
             session.send(new RpcMessage.BranchStarted(branchStart.id(), bNode.getId()));
         } else if (message instanceof RpcMessage.BranchEnd branchEnd) {
-            PythonBlockStartNode startNode;
+            BlockStartNode startNode;
             FlowNode latestParent;
             synchronized (this) {
                 startNode = activeBlocks.remove(branchEnd.nodeId());
@@ -353,7 +387,7 @@ public class PythonFlowExecution extends FlowExecution {
             }
             session.send(new RpcMessage.BranchEnded(branchEnd.id(), endNode.getId()));
         } else if (message instanceof RpcMessage.ParallelEnd parallelEnd) {
-            PythonBlockStartNode startNode;
+            BlockStartNode startNode;
             List<FlowNode> branchEnds;
             synchronized (this) {
                 startNode = activeBlocks.remove(parallelEnd.nodeId());

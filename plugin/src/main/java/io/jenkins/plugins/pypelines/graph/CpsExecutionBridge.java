@@ -18,25 +18,46 @@ import org.springframework.security.core.Authentication;
 
 /**
  * Minimal {@link CpsFlowExecution} adapter used solely to satisfy the {@code StepStartNode} /
- * {@code StepAtomNode} constructor signatures without running Groovy CPS. All {@link FlowNode}
- * graph, action, and owner operations delegate directly to the owning {@link FlowExecution}.
+ * {@code StepAtomNode} constructor signatures without running Groovy CPS.
+ *
+ * <p>A single lazy {@link CpsExecutionBridge} instance is shared across all nodes of a {@link
+ * PythonFlowExecution} (passing each newly allocated node ID via a short-lived {@link ThreadLocal}
+ * consumed immediately during {@code super(...)}), avoiding per-node {@code CpsFlowExecution} and
+ * storage allocations.
  */
 final class CpsExecutionBridge extends CpsFlowExecution {
 
+    private static final ThreadLocal<String> PENDING_NODE_ID = new ThreadLocal<>();
+
     private final FlowExecution delegate;
 
-    @Nullable
-    private final String preallocatedId;
-
-    private CpsExecutionBridge(FlowExecution delegate, @Nullable String preallocatedId) throws IOException {
+    private CpsExecutionBridge(FlowExecution delegate) throws IOException {
         super("", true, new DelegateOwner(delegate), FlowDurabilityHint.MAX_SURVIVABILITY);
         this.delegate = delegate;
-        this.preallocatedId = preallocatedId;
     }
 
-    static CpsExecutionBridge create(FlowExecution delegate, @Nullable String preallocatedId) {
+    static CpsExecutionBridge prepare(FlowExecution delegate, @Nullable String preallocatedId) {
+        CpsExecutionBridge bridge;
+        if (delegate instanceof PythonFlowExecution pythonExec) {
+            bridge = (CpsExecutionBridge) pythonExec.getOrCreateCpsBridge(() -> createInstance(pythonExec));
+        } else {
+            bridge = createInstance(delegate);
+        }
+        String nodeId;
+        if (preallocatedId != null) {
+            nodeId = preallocatedId;
+        } else if (delegate instanceof PythonFlowExecution pythonExec) {
+            nodeId = pythonExec.allocateNodeId();
+        } else {
+            throw new IllegalStateException("No preallocatedId and delegate is not a PythonFlowExecution");
+        }
+        PENDING_NODE_ID.set(nodeId);
+        return bridge;
+    }
+
+    private static CpsExecutionBridge createInstance(FlowExecution delegate) {
         try {
-            return new CpsExecutionBridge(delegate, preallocatedId);
+            return new CpsExecutionBridge(delegate);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to initialize CpsExecutionBridge", e);
         }
@@ -44,13 +65,15 @@ final class CpsExecutionBridge extends CpsFlowExecution {
 
     @Override
     public String iotaStr() {
-        if (preallocatedId != null) {
-            return preallocatedId;
+        String id = PENDING_NODE_ID.get();
+        PENDING_NODE_ID.remove();
+        if (id != null) {
+            return id;
         }
         if (delegate instanceof PythonFlowExecution pythonExec) {
             return pythonExec.allocateNodeId();
         }
-        throw new IllegalStateException("No preallocatedId and delegate is not a PythonFlowExecution");
+        throw new IllegalStateException("No pending node ID configured for CpsExecutionBridge");
     }
 
     @Override
@@ -71,12 +94,18 @@ final class CpsExecutionBridge extends CpsFlowExecution {
 
     @Override
     public boolean equals(Object obj) {
-        return obj == this || delegate.equals(obj);
+        if (this == obj) {
+            return true;
+        }
+        if (!(obj instanceof FlowExecution)) {
+            return false;
+        }
+        return delegate == obj;
     }
 
     @Override
     public int hashCode() {
-        return delegate.hashCode();
+        return System.identityHashCode(delegate);
     }
 
     @Override

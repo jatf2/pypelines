@@ -19,7 +19,7 @@ public class PythonStepAtomNode extends StepAtomNode {
 
     public PythonStepAtomNode(
             FlowExecution exec, String id, String stepName, @Nullable StepDescriptor descriptor, FlowNode parent) {
-        super(CpsExecutionBridge.create(exec, id), descriptor, parent);
+        super(CpsExecutionBridge.prepare(exec, id), descriptor, parent);
         this.pythonExec = exec;
         this.stepName = stepName;
     }

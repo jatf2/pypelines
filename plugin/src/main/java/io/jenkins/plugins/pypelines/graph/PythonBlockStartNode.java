@@ -18,7 +18,7 @@ public class PythonBlockStartNode extends StepStartNode {
     private transient PythonFlowExecution pythonExec;
 
     public PythonBlockStartNode(PythonFlowExecution exec, @Nullable StepDescriptor descriptor, FlowNode parent) {
-        super(CpsExecutionBridge.create(exec, null), descriptor, parent);
+        super(CpsExecutionBridge.prepare(exec, null), descriptor, parent);
         this.pythonExec = exec;
     }
 

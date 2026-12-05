@@ -18,7 +18,7 @@ make shell          # Interactive shell inside the dev container
 
 - **Commits:** Follow [Conventional Commits](https://www.conventionalcommits.org/) (e.g. `feat(sdk): add stage context manager`, `fix(plugin): flush NDJSON frames`).
 - **Python (`sdk/`):** Zero external runtime dependencies (stdlib only). Managed with `uv`. Must pass `ruff check`, `ruff format --check`, `mypy --strict`, and `pytest`.
-- **Java (`plugin/`):** Managed with Maven Wrapper (`./mvnw`) and the Jenkins Plugin BOM. Must pass Spotless, SpotBugs, Checkstyle, and `JenkinsRule` tests. Never add a dependency on `workflow-cps`.
+- **Java (`plugin/`):** Managed with Maven Wrapper (`./mvnw`) and the Jenkins Plugin BOM. Must pass Spotless, SpotBugs, Checkstyle, and `JenkinsRule` tests. Never execute Groovy CPS or make `workflow-cps` a mandatory runtime dependency (`workflow-cps` may only be `<optional>true</optional>` for `pipeline-graph-view` / Stage View `FlowNode` compatibility, with a pure `workflow-api` fallback).
 - **Protocol (`protocol/`):** Any change to `protocol/v1/schema.json` must include matching fixtures in `protocol/v1/fixtures/` validated by both Python and Java contract tests.
 
 ## Pre-commit Hooks
