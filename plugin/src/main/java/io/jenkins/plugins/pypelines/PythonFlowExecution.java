@@ -39,6 +39,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.CauseOfInterruption;
 import jenkins.model.Jenkins;
+import org.jenkinsci.plugins.workflow.actions.BodyInvocationAction;
 import org.jenkinsci.plugins.workflow.actions.ErrorAction;
 import org.jenkinsci.plugins.workflow.actions.LabelAction;
 import org.jenkinsci.plugins.workflow.actions.TimingAction;
@@ -270,8 +271,8 @@ public class PythonFlowExecution extends FlowExecution {
         } else if (message instanceof RpcMessage.StageStart stageStart) {
             FlowNode parent = resolveParentNode(stageStart.parentNodeId(), stageStart.branchId());
             StepDescriptor stageDescriptor = findStepDescriptor("stage");
-            PythonBlockStartNode stageNode =
-                    new PythonBlockStartNode(this, allocateNodeId(), "Stage", stageDescriptor, parent);
+            PythonBlockStartNode stageNode = new PythonBlockStartNode(this, stageDescriptor, parent);
+            stageNode.addAction(new BodyInvocationAction());
             stageNode.addAction(new LabelAction(stageStart.name()));
             stageNode.addAction(new TimingAction());
             synchronized (this) {
@@ -302,7 +303,8 @@ public class PythonFlowExecution extends FlowExecution {
             dispatcher.invoke(stepInvoke, this, agentContext, parent, session);
         } else if (message instanceof RpcMessage.ParallelStart parallelStart) {
             FlowNode parent = resolveParentNode(parallelStart.parentNodeId(), parallelStart.branchId());
-            PythonBlockStartNode pNode = new PythonBlockStartNode(this, allocateNodeId(), "Parallel", null, parent);
+            StepDescriptor parallelDescriptor = findStepDescriptor("parallel");
+            PythonBlockStartNode pNode = new PythonBlockStartNode(this, parallelDescriptor, parent);
             pNode.addAction(new TimingAction());
             synchronized (this) {
                 activeBlocks.put(pNode.getId(), pNode);
@@ -312,8 +314,9 @@ public class PythonFlowExecution extends FlowExecution {
             session.send(new RpcMessage.ParallelStarted(parallelStart.id(), pNode.getId()));
         } else if (message instanceof RpcMessage.BranchStart branchStart) {
             FlowNode parent = resolveParentNode(branchStart.parentNodeId(), branchStart.branchId());
-            PythonBlockStartNode bNode =
-                    new PythonBlockStartNode(this, allocateNodeId(), "Branch: " + branchStart.name(), null, parent);
+            StepDescriptor parallelDescriptor = findStepDescriptor("parallel");
+            PythonBlockStartNode bNode = new PythonBlockStartNode(this, parallelDescriptor, parent);
+            bNode.addAction(new BodyInvocationAction());
             bNode.addAction(new PythonBranchLabelAction(branchStart.name()));
             bNode.addAction(new TimingAction());
             synchronized (this) {
